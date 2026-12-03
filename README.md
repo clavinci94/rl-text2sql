@@ -229,6 +229,46 @@ queries go to `logs/feedback.jsonl` as verified (question, SQL) pairs for the ne
 .venv/bin/python app.py --adapter checkpoints/grpo_local_binary_lr1e-6_g8_kl   # http://127.0.0.1:8000
 ```
 
+## Part 3: an agent that learns when to trust the model (`rl_agent.py`)
+
+Parts 1 and 2 are, in RL terms, a contextual bandit (one question, one action, immediate reward)
+plus a hand-set rule ("answer if 7 of 9 samples agree"). Part 3 turns the decision itself into a
+sequential MDP and lets an agent learn it from experience.
+
+| | |
+|---|---|
+| Episode | one business question |
+| Actions | `frage_modell` (one more SQL answer from the model), `lade_profil` (put a data profile into the prompt: sample rows, valid codes, for the case study also the data catalogue), `antworte` (return the largest group of equal results, ends), `gib_ab` (hand over to a person, ends) |
+| State | answers so far, size of the largest and second-largest group of equal results, share of errors and empty results, profile loaded, steps used. Tabular agents use a small discretised version |
+| Reward | correct +1, wrong −2, hand-over −0.3, every model call −0.02, profile −0.03, an unanswerable question answered counts as wrong. All values are flags (`--cost-wrong 4`) |
+| Action mask | ask only while answers are left, profile once, answer only after at least one answer |
+
+The language model is expensive and the agent needs tens of thousands of episodes, so `cache`
+generates every answer once (1 greedy + 8 samples, without and with the profile), executes it
+and stores result fingerprint and correctness. The Gymnasium environment then replays these
+answers in random order. The agent never sees correctness, only what a live system would see.
+
+Agents, all on the same environment: tabular Q-learning (ε-greedy), Monte-Carlo control,
+model-based RL (count transitions and rewards, then value iteration, in rounds), and a DQN in
+plain numpy (experience replay, target network, Huber loss, Adam). Baselines: always answer the
+greedy SQL (Part 1), the 7-of-9 rule (Part 2), always hand over, random. The agent trains on the
+validation questions and half of the Spider dev databases and is evaluated on the other half
+(databases it never saw) and on the insurance case study.
+
+```bash
+# on the Mac, once (resumable; Ctrl+C and restart continues where it stopped)
+.venv/bin/python rl_agent.py cache --split versicherung --adapter checkpoints/grpo_full_binary_b
+.venv/bin/python rl_agent.py cache --split val --adapter checkpoints/grpo_full_binary_b
+.venv/bin/python rl_agent.py cache --split dev --adapter checkpoints/grpo_full_binary_b
+# anywhere, CPU only, minutes
+.venv/bin/python rl_agent.py train --seeds 3                # table, learning curves, policy map
+.venv/bin/python rl_agent.py sweep --agent q_learning       # vary the cost of errors and hand-overs
+.venv/bin/python rl_agent.py demo --agent q_learning --n 5  # episodes step by step
+```
+
+Outputs: `results/agent_results.json`, `agent_lernkurven.png`, `agent_policy.png`,
+`agent_sweep_*.{json,png}`, `agent_demo_*.json`.
+
 ## Cloud GRPO training (`train_cloud.py`)
 
 TRL's `GRPOTrainer` with the same reward, data split and defaults as local run 4

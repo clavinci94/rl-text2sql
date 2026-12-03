@@ -5,3 +5,4 @@ datasets
 tqdm
 anthropic==1.8.0    # only for evaluate.py --api-model (Claude baseline)
 matplotlib          # reward curves in train_local.py
+gymnasium           # rl_agent.py: environment API (the agent also runs without it)
