@@ -1,0 +1,47 @@
+train 493 questions | spider_neu 271 | versicherung 59
+seed 0
+  immer_antworten  reward +0.006 | richtig 0.68 falsch 0.32 abgegeben 0.00 | Aufrufe 1.0 | 0.0s
+  regel_7_von_9    reward +0.205 | richtig 0.61 falsch 0.06 abgegeben 0.33 | Aufrufe 9.0 | 0.0s
+  immer_abgeben    reward -0.300 | richtig 0.00 falsch 0.00 abgegeben 1.00 | Aufrufe 0.0 | 0.0s
+  zufall           reward -0.240 | richtig 0.16 falsch 0.07 abgegeben 0.76 | Aufrufe 0.8 | 0.0s
+  q_learning       reward +0.215 | richtig 0.61 falsch 0.06 abgegeben 0.33 | Aufrufe 7.8 | 10.6s
+  double_q         reward +0.235 | richtig 0.66 falsch 0.16 abgegeben 0.18 | Aufrufe 2.7 | 9.5s
+  monte_carlo      reward +0.294 | richtig 0.65 falsch 0.13 abgegeben 0.22 | Aufrufe 1.0 | 4.2s
+  modellbasiert    reward +0.250 | richtig 0.66 falsch 0.14 abgegeben 0.20 | Aufrufe 1.4 | 7.1s
+  dqn              reward +0.275 | richtig 0.70 falsch 0.17 abgegeben 0.12 | Aufrufe 2.1 | 130.8s
+  double_dqn       reward +0.255 | richtig 0.70 falsch 0.17 abgegeben 0.13 | Aufrufe 2.7 | 111.7s
+seed 1
+  immer_antworten  reward +0.006 | richtig 0.68 falsch 0.32 abgegeben 0.00 | Aufrufe 1.0 | 0.0s
+  regel_7_von_9    reward +0.205 | richtig 0.61 falsch 0.06 abgegeben 0.33 | Aufrufe 9.0 | 0.0s
+  immer_abgeben    reward -0.300 | richtig 0.00 falsch 0.00 abgegeben 1.00 | Aufrufe 0.0 | 0.0s
+  zufall           reward -0.243 | richtig 0.17 falsch 0.08 abgegeben 0.75 | Aufrufe 0.7 | 0.0s
+  q_learning       reward +0.232 | richtig 0.61 falsch 0.07 abgegeben 0.32 | Aufrufe 6.1 | 9.3s
+  double_q         reward +0.302 | richtig 0.65 falsch 0.09 abgegeben 0.26 | Aufrufe 2.3 | 9.4s
+  monte_carlo      reward +0.294 | richtig 0.65 falsch 0.13 abgegeben 0.22 | Aufrufe 1.0 | 4.0s
+  modellbasiert    reward +0.284 | richtig 0.65 falsch 0.13 abgegeben 0.22 | Aufrufe 1.5 | 6.6s
+  dqn              reward +0.272 | richtig 0.68 falsch 0.16 abgegeben 0.16 | Aufrufe 1.8 | 131.1s
+  double_dqn       reward +0.304 | richtig 0.72 falsch 0.16 abgegeben 0.12 | Aufrufe 2.0 | 121.0s
+seed 2
+  immer_antworten  reward +0.006 | richtig 0.68 falsch 0.32 abgegeben 0.00 | Aufrufe 1.0 | 0.0s
+  regel_7_von_9    reward +0.205 | richtig 0.61 falsch 0.06 abgegeben 0.33 | Aufrufe 9.0 | 0.0s
+  immer_abgeben    reward -0.300 | richtig 0.00 falsch 0.00 abgegeben 1.00 | Aufrufe 0.0 | 0.0s
+  zufall           reward -0.231 | richtig 0.18 falsch 0.08 abgegeben 0.74 | Aufrufe 0.8 | 0.0s
+  q_learning       reward +0.279 | richtig 0.65 falsch 0.12 abgegeben 0.24 | Aufrufe 3.1 | 9.7s
+  double_q         reward +0.250 | richtig 0.59 falsch 0.05 abgegeben 0.36 | Aufrufe 4.8 | 9.5s
+  monte_carlo      reward +0.294 | richtig 0.65 falsch 0.13 abgegeben 0.22 | Aufrufe 1.0 | 3.9s
+  modellbasiert    reward +0.253 | richtig 0.66 falsch 0.15 abgegeben 0.19 | Aufrufe 1.4 | 6.7s
+  dqn              reward +0.294 | richtig 0.71 falsch 0.17 abgegeben 0.12 | Aufrufe 2.0 | 128.4s
+  double_dqn       reward +0.295 | richtig 0.69 falsch 0.16 abgegeben 0.15 | Aufrufe 1.8 | 110.9s
+
+Mittel ± Std über 3 Seeds (Reward pro Frage; richtig/falsch/abgegeben in %)
+immer_antworten  train -0.243±0.000 (59/41/0, 1.0 Aufr.) | spider_neu +0.006±0.000 (68/32/0, 1.0 Aufr.) | versicherung -1.867±0.000 (5/95/0, 1.0 Aufr.)
+regel_7_von_9    train -0.028±0.000 (47/10/43, 9.0 Aufr.) | spider_neu +0.205±0.000 (61/6/33, 9.0 Aufr.) | versicherung -0.580±0.000 (3/8/88, 9.0 Aufr.)
+immer_abgeben    train -0.300±0.000 (0/0/100, 0.0 Aufr.) | spider_neu -0.300±0.000 (0/0/100, 0.0 Aufr.) | versicherung -0.300±0.000 (0/0/100, 0.0 Aufr.)
+zufall           train -0.303±0.003 (15/10/76, 0.7 Aufr.) | spider_neu -0.238±0.005 (17/8/75, 0.8 Aufr.) | versicherung -0.691±0.019 (2/23/75, 0.7 Aufr.)
+q_learning       train +0.067±0.028 (52/10/38, 5.4 Aufr.) | spider_neu +0.242±0.027 (62/8/30, 5.7 Aufr.) | versicherung -0.341±0.131 (11/5/85, 4.0 Aufr.)
+double_q         train +0.103±0.029 (53/12/34, 3.3 Aufr.) | spider_neu +0.263±0.029 (63/10/27, 3.3 Aufr.) | versicherung -0.422±0.245 (11/10/80, 3.7 Aufr.)
+monte_carlo      train +0.152±0.000 (56/15/29, 1.0 Aufr.) | spider_neu +0.294±0.000 (65/13/22, 1.0 Aufr.) | versicherung -0.628±0.000 (5/22/73, 1.0 Aufr.)
+modellbasiert    train +0.134±0.007 (58/16/27, 1.4 Aufr.) | spider_neu +0.263±0.015 (66/14/20, 1.4 Aufr.) | versicherung -0.520±0.075 (15/21/64, 1.8 Aufr.)
+dqn              train +0.132±0.005 (62/19/19, 2.0 Aufr.) | spider_neu +0.280±0.010 (70/17/13, 1.9 Aufr.) | versicherung -0.861±0.042 (9/35/56, 3.7 Aufr.)
+double_dqn       train +0.122±0.015 (62/19/19, 2.4 Aufr.) | spider_neu +0.285±0.021 (70/17/13, 2.2 Aufr.) | versicherung -0.887±0.096 (9/35/56, 4.5 Aufr.)
+written: /home/claude/rl-text2sql/results/agent_results.json

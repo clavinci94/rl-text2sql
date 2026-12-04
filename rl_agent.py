@@ -278,7 +278,7 @@ class SQLAgentEnv(_Base):
         n = len(self.drawn)
         top = max(self.groups().values(), default=0)
         nb = [0, 1, 2, 3, 3, 4, 4, 5, 5, 6][n] if n < 10 else 7   # 6 = all 9 answers of one prompt seen
-        tb = min(top, 5)
+        tb = min(top, 9)        # exact: "5 of 9 agree" and "9 of 9 agree" must be different states
         share = top / n if n else 0
         sb = 0 if share < 0.5 else 1 if share < 0.75 else 2
         return (int(self.rich), nb, tb, sb)
@@ -386,8 +386,11 @@ class QLearning(Policy):
     """Tabular Q-learning (TD control). Q(s,a) <- Q(s,a) + alpha [r + gamma max Q(s',a') - Q(s,a)]."""
     name = "q_learning"
 
-    def __init__(self, alpha=0.1, gamma=1.0, eps_start=1.0, eps_end=0.05):
-        self.Q = defaultdict(lambda: np.zeros(4))
+    def __init__(self, alpha=0.05, gamma=1.0, eps_start=1.0, eps_end=0.05, q_init=1.0):
+        # optimistic start (Sutton & Barto 2.6): every action looks as good as a correct answer until
+        # tried, so "hand over" (a safe -0.3) cannot freeze the agent before it has explored asking
+        self.q_init = q_init
+        self.Q = defaultdict(lambda: np.full(4, q_init))
         self.visits = Counter()
         self.alpha, self.gamma, self.eps_start, self.eps_end, self.eps = alpha, gamma, eps_start, eps_end, eps_start
 
@@ -408,6 +411,44 @@ class QLearning(Policy):
                 target = r if done else r + self.gamma * masked_max(self.Q[s2], env.valid())
                 self.visits[s] += 1
                 self.Q[s][a] += self.alpha * (target - self.Q[s][a])
+                s = s2
+            curve.append(total)
+        return smooth(curve, log_every)
+
+
+class DoubleQLearning(QLearning):
+    """Double Q-learning (van Hasselt 2010). Plain Q-learning takes max over noisy estimates and so
+    overestimates actions whose value it has only seen a few lucky times (maximization bias). Here
+    two tables learn from separate halves of the experience: one picks the best next action, the
+    other values it. The agent acts on their mean."""
+    name = "double_q"
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.QA = defaultdict(lambda: np.full(4, self.q_init))
+        self.QB = defaultdict(lambda: np.full(4, self.q_init))
+
+    def train(self, env, episodes, log_every=500):
+        curve = []
+        for ep in range(episodes):
+            self.eps = max(self.eps_end, self.eps_start - (self.eps_start - self.eps_end) * ep / (0.7 * episodes))
+            self.track(ep, env.costs)
+            obs, _ = env.reset()
+            s, total, done = env.discrete(), 0.0, False
+            while not done:
+                a = self.act(env, obs, explore=True)
+                obs, r, term, trunc, _ = env.step(a)
+                s2, done, total = env.discrete(), term or trunc, total + r
+                upd, other = (self.QA, self.QB) if random.random() < 0.5 else (self.QB, self.QA)
+                if done:
+                    target = r
+                else:
+                    mask = env.valid()
+                    best = int(np.argmax(np.where(mask, upd[s2], -1e9)))   # chosen by one table ...
+                    target = r + self.gamma * other[s2][best]                 # ... valued by the other
+                upd[s][a] += self.alpha * (target - upd[s][a])
+                self.Q[s] = (self.QA[s] + self.QB[s]) / 2
+                self.visits[s] += 1
                 s = s2
             curve.append(total)
         return smooth(curve, log_every)
@@ -448,7 +489,7 @@ class ModelBased(QLearning):
     plan, so the model gets sharper exactly where the agent actually goes."""
     name = "modellbasiert"
 
-    def train(self, env, episodes, log_every=500, rounds=5, eps_plan=0.2):
+    def train(self, env, episodes, log_every=500, rounds=10, eps_plan=0.1):
         self.T, self.Rsum, self.N = defaultdict(Counter), defaultdict(float), Counter()
         curve = []
         per_round = episodes // rounds
@@ -501,7 +542,9 @@ class DQN(Policy):
     name = "dqn"
 
     def __init__(self, hidden=64, lr=1e-3, gamma=1.0, batch=64, buffer=50_000, target_every=500,
-                 eps_start=1.0, eps_end=0.05, seed=0):
+                 eps_start=1.0, eps_end=0.05, seed=0, double=False):
+        self.double = double
+        self.name = "double_dqn" if double else "dqn"
         rng = np.random.default_rng(seed)
         sizes = [SQLAgentEnv.N_OBS, hidden, hidden, 4]
         self.W = [rng.normal(0, math.sqrt(2 / a), (a, b)) for a, b in zip(sizes[:-1], sizes[1:])]
@@ -532,7 +575,13 @@ class DQN(Policy):
         idx = np.random.randint(len(self.buffer), size=self.batch)
         s, a, r, s2, d, m2 = (np.array(x) for x in zip(*[self.buffer[i] for i in idx]))
         q_next, _ = self.forward(s2, self.target)
-        y = r + self.gamma * (1 - d) * np.where(m2, q_next, -1e9).max(1)
+        if self.double:   # Double DQN: the online network picks the action, the target network values it
+            q_online, _ = self.forward(s2)
+            best = np.where(m2, q_online, -1e9).argmax(1)
+            v_next = q_next[np.arange(self.batch), best]
+        else:
+            v_next = np.where(m2, q_next, -1e9).max(1)
+        y = r + self.gamma * (1 - d) * v_next
         q, acts = self.forward(s)
         err = q[np.arange(self.batch), a] - y
         grad_q = np.zeros_like(q)
@@ -614,7 +663,7 @@ def evaluate(policy, records, costs=None, repeats=5, seed=123, keep_questions=Tr
 
 def make_agents(seed):
     return [AlwaysGreedy(), Teil2Rule(), AlwaysEscalate(), RandomPolicy(),
-            QLearning(), MonteCarlo(), ModelBased(), DQN(seed=seed)]
+            QLearning(), DoubleQLearning(), MonteCarlo(), ModelBased(), DQN(seed=seed), DQN(seed=seed, double=True)]
 
 
 METRICS = ("reward_mean", "richtig", "falsch", "abgegeben", "genauigkeit_beantwortet", "modellaufrufe_mittel",
@@ -700,7 +749,8 @@ def print_table(out):
         print(f"{name:16s} " + " | ".join(cells))
 
 
-SERIES = {"q_learning": "#2a78d6", "monte_carlo": "#eb6834", "modellbasiert": "#1baf7a", "dqn": "#e87ba4"}
+SERIES = {"q_learning": "#86b6ef", "double_q": "#2a78d6", "monte_carlo": "#eb6834", "modellbasiert": "#1baf7a",
+          "dqn": "#f2b8cf", "double_dqn": "#e87ba4"}
 ACTION_COLORS = {ASK: "#2a78d6", PROFILE: "#eda100", ANSWER: "#008300", ESCALATE: "#e34948"}
 ACTION_LABELS = {ASK: "fragen", PROFILE: "Profil", ANSWER: "antworten", ESCALATE: "abgeben"}
 
@@ -738,44 +788,62 @@ def plots(out, trained, tag=""):
     fig.tight_layout(rect=(0, 0, 0.88, 1))
     fig.savefig(RESULTS / f"agent_lernkurven{tag}.png")
     plt.close(fig)
-    if "q_learning" in trained:  # policy map, like the arrows in the grid world
-        agent = trained["q_learning"]
-        Q, seen = agent.Q, agent.visits
-        fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.8), dpi=160)
+    maps = [n for n in ("q_learning", "double_q") if n in trained]
+    if maps:  # policy maps, like the arrows in the grid world
+        records = trained[maps[0]].track_records
+        fig, axes = plt.subplots(len(maps), 2, figsize=(9.5, 4.6 * len(maps)), dpi=160, squeeze=False)
         nlab = ["0", "1", "2", "3-4", "5-6", "7-8", "9", "10+"]
-        for ax, rich in zip(axes, (0, 1)):
-            for nb in range(8):
-                for tb in range(6):
-                    keys = [(rich, nb, tb, sb) for sb in range(3) if seen[(rich, nb, tb, sb)] >= 20]
-                    if not keys:
+        for row, name in zip(axes, maps):
+            cells = greedy_visits(trained[name], records)
+            for ax, rich in zip(row, (0, 1)):
+                for (r, nb, tb), acts in cells.items():
+                    if r != rich or sum(acts.values()) < 10:
                         continue
-                    q = sum(Q[k] * seen[k] for k in keys) / sum(seen[k] for k in keys)  # visit-weighted
-                    if rich:
-                        q[PROFILE] = -1e9
-                    if nb == 0:
-                        q[ANSWER] = -1e9
-                    a = int(np.argmax(q))
+                    a, cnt = acts.most_common(1)[0]
                     ax.add_patch(plt.Rectangle((nb + .03, tb + .03), .94, .94, color=ACTION_COLORS[a]))
-                    ax.text(nb + .5, tb + .5, ACTION_LABELS[a], ha="center", va="center", fontsize=6.5, color="white")
-            ax.set_xlim(0, 8)
-            ax.set_ylim(0, 6)
-            ax.set_xticks([i + .5 for i in range(8)], nlab)
-            ax.set_yticks([i + .5 for i in range(6)], ["0", "1", "2", "3", "4", "5+"])
-            ax.tick_params(length=0)
-            ax.set_xlabel("Antworten bisher")
-            ax.set_ylabel("grösste Gruppe gleicher Resultate")
-            ax.set_title("ohne Datenprofil" if not rich else "mit Datenprofil", fontsize=9)
-            for sp in ax.spines.values():
-                sp.set_visible(False)
+                    ax.text(nb + .5, tb + .58, ACTION_LABELS[a], ha="center", va="center", fontsize=6.5, color="white")
+                    ax.text(nb + .5, tb + .28, sum(acts.values()), ha="center", va="center", fontsize=5.5,
+                            color="white", alpha=.85)
+                ax.set_xlim(0, 8)
+                ax.set_ylim(0, 10)
+                ax.set_xticks([i + .5 for i in range(8)], nlab)
+                ax.set_yticks([i + .5 for i in range(10)], [str(i) for i in range(10)])
+                ax.tick_params(length=0)
+                ax.set_xlabel("Antworten bisher")
+                ax.set_ylabel("grösste Gruppe\ngleicher Resultate")
+                ax.set_title(f"{name.replace('_', '-')}, {'mit' if rich else 'ohne'} Datenprofil", fontsize=9)
+                for sp in ax.spines.values():
+                    sp.set_visible(False)
         handles = [plt.Rectangle((0, 0), 1, 1, color=ACTION_COLORS[a]) for a in range(4)]
         fig.legend(handles, [ACTION_LABELS[a] for a in range(4)], loc="lower center", ncol=4, frameon=False, fontsize=8)
-        fig.suptitle("Gelernte Policy (Q-Learning): was der Agent in welchem Zustand tut", fontsize=10)
-        fig.tight_layout(rect=(0, 0.06, 1, 1))
+        fig.suptitle("Gelernte Policy: was der Agent in den Zuständen tut, die er wirklich erreicht "
+                     "(kleine Zahl = Besuche)", fontsize=10)
+        fig.tight_layout(rect=(0, 0.05, 1, 1))
         fig.savefig(RESULTS / f"agent_policy{tag}.png")
         plt.close(fig)
 
 
-AGENTS = {"q_learning": QLearning, "monte_carlo": MonteCarlo, "modellbasiert": ModelBased, "dqn": DQN}
+def greedy_visits(agent, records, repeats=3):
+    """(profile, answers bucket, largest group) -> Counter of actions, from greedy play on `records`."""
+    env = SQLAgentEnv(records, seed=4242)
+    cells = defaultdict(Counter)
+    state = random.getstate()
+    for rep in range(repeats):
+        for i in range(len(records)):
+            obs, _ = env.reset(seed=4242 + rep * 100_000 + i, options={"index": i})
+            done = False
+            while not done:
+                rich, nb, tb, _sb = env.discrete()
+                a = agent.act(env, obs)
+                cells[(rich, nb, tb)][a] += 1
+                obs, _r, term, trunc, _ = env.step(a)
+                done = term or trunc
+    random.setstate(state)
+    return cells
+
+
+AGENTS = {"q_learning": QLearning, "double_q": DoubleQLearning, "monte_carlo": MonteCarlo, "modellbasiert": ModelBased,
+          "dqn": DQN}
 
 
 def run_sweep(args):
@@ -828,6 +896,44 @@ def run_sweep(args):
     plt.close(fig)
 
 
+def run_transfer(args, folds=5, weight=4):
+    """Distribution shift: the case study is another language, another schema and a much weaker
+    model (5 % greedy correct instead of 68 %). Does the agent adapt once it has some experience
+    from this domain, e.g. from the prototype's feedback log? k-fold cross-validation over the 59
+    case-study questions: train on Spider plus the other folds (repeated `weight` times so they
+    are not drowned out), evaluate on the held-out fold. Every question is tested exactly once."""
+    train, tests = split_records(load_records())
+    vers = list(tests["versicherung"])
+    random.Random(0).shuffle(vers)
+    parts = [vers[i::folds] for i in range(folds)]
+    seeds = list(range(args.seed, args.seed + args.seeds))
+    rows = {}
+    for variant in ("nur_spider", "mit_fallstudie"):
+        evs = []
+        for seed in seeds:
+            for k in range(folds):
+                extra = [r for j, p in enumerate(parts) if j != k for r in p] * weight if variant == "mit_fallstudie" else []
+                random.seed(seed)
+                np.random.seed(seed)
+                agent = AGENTS[args.agent](seed=seed) if args.agent == "dqn" else AGENTS[args.agent]()
+                agent.train(SQLAgentEnv(train + extra, args.costs, seed=seed), args.episodes)
+                evs.append(evaluate(agent, parts[k], args.costs, keep_questions=False))
+        n = sum(e["n_episodes"] for e in evs)
+        rows[variant] = {m: round(sum(e[m] * e["n_episodes"] for e in evs) / n, 4)
+                         for m in ("reward_mean", "richtig", "falsch", "abgegeben", "modellaufrufe_mittel", "profil_genutzt")}
+        rows[variant]["reward_pro_seed"] = [round(float(np.mean([e["reward_mean"] for e in evs[i * folds:(i + 1) * folds]])), 4)
+                                            for i in range(len(seeds))]
+        print(variant, rows[variant], flush=True)
+    for base in (AlwaysEscalate(), Teil2Rule(), AlwaysGreedy()):
+        ev = evaluate(base, vers, args.costs, keep_questions=False)
+        rows[base.name] = {m: ev[m] for m in ("reward_mean", "richtig", "falsch", "abgegeben", "modellaufrufe_mittel")}
+        print(base.name, rows[base.name])
+    path = RESULTS / f"agent_transfer_{args.agent}.json"
+    path.write_text(json.dumps({"agent": args.agent, "folds": folds, "weight": weight, "seeds": seeds,
+                                "episodes": args.episodes, "results": rows}, indent=1))
+    print("written:", path)
+
+
 def run_demo(args):
     """Train one agent, then print (and save) episodes on the case study step by step."""
     train, tests = split_records(load_records())
@@ -859,18 +965,18 @@ def run_demo(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=["cache", "train", "sweep", "demo"])
+    ap.add_argument("cmd", choices=["cache", "train", "sweep", "demo", "transfer"])
     ap.add_argument("--split", choices=["versicherung", "val", "dev"])
     ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--backend", default="mlx", choices=["mlx", "hf"])
     ap.add_argument("--model", default="Qwen/Qwen2.5-Coder-0.5B-Instruct")
     ap.add_argument("--adapter", default=None)
     ap.add_argument("--samples", type=int, default=SAMPLES, help="cache: sampled answers per prompt (plus 1 greedy)")
-    ap.add_argument("--episodes", type=int, default=30_000)
+    ap.add_argument("--episodes", type=int, default=60_000)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--seeds", type=int, default=3, help="number of training seeds (train)")
     ap.add_argument("--tag", default="")
-    ap.add_argument("--agent", default="q_learning", choices=["q_learning", "monte_carlo", "modellbasiert", "dqn"])
+    ap.add_argument("--agent", default="double_q", choices=["q_learning", "double_q", "monte_carlo", "modellbasiert", "dqn"])
     for k in COSTS:
         ap.add_argument(f"--cost-{k}", type=float, default=None)
     args = ap.parse_args()
@@ -885,6 +991,8 @@ def main():
         run_sweep(args)
     elif args.cmd == "demo":
         run_demo(args)
+    elif args.cmd == "transfer":
+        run_transfer(args)
 
 
 if __name__ == "__main__":

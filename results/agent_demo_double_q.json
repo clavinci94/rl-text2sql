@@ -1,0 +1,175 @@
+[
+ {
+  "frage": "Wie viele Kunden haben wir insgesamt?",
+  "unbeantwortbar": false,
+  "schritte": [
+   {
+    "aktion": "lade_profil",
+    "reward": -0.03,
+    "zustand": "Profil=ja Antworten=0 Gruppen=[] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[1] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=2 Gruppen=[2] Fehler=0"
+   },
+   {
+    "aktion": "antworte",
+    "reward": 1.0,
+    "zustand": "Profil=ja Antworten=2 Gruppen=[2] Fehler=0"
+   }
+  ],
+  "ergebnis": "richtig",
+  "sql": "SELECT COUNT(*) FROM T_PARTNER"
+ },
+ {
+  "frage": "Wie viele Kunden wohnen im Kanton Aargau?",
+  "unbeantwortbar": false,
+  "schritte": [
+   {
+    "aktion": "lade_profil",
+    "reward": -0.03,
+    "zustand": "Profil=ja Antworten=0 Gruppen=[] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[] Fehler=0"
+   },
+   {
+    "aktion": "gib_ab",
+    "reward": -0.3,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[] Fehler=0"
+   }
+  ],
+  "ergebnis": "abgegeben",
+  "sql": null
+ },
+ {
+  "frage": "Wie viele aktive Verträge gibt es?",
+  "unbeantwortbar": false,
+  "schritte": [
+   {
+    "aktion": "lade_profil",
+    "reward": -0.03,
+    "zustand": "Profil=ja Antworten=0 Gruppen=[] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[1] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=2 Gruppen=[2] Fehler=0"
+   },
+   {
+    "aktion": "antworte",
+    "reward": 1.0,
+    "zustand": "Profil=ja Antworten=2 Gruppen=[2] Fehler=0"
+   }
+  ],
+  "ergebnis": "richtig",
+  "sql": "SELECT COUNT(*) FROM T_VERTRAG WHERE STAT_CD = 'AKT'"
+ },
+ {
+  "frage": "Wie viele Unternehmen sind bei uns Kunde?",
+  "unbeantwortbar": false,
+  "schritte": [
+   {
+    "aktion": "lade_profil",
+    "reward": -0.03,
+    "zustand": "Profil=ja Antworten=0 Gruppen=[] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[1] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=2 Gruppen=[2] Fehler=0"
+   },
+   {
+    "aktion": "antworte",
+    "reward": -2.0,
+    "zustand": "Profil=ja Antworten=2 Gruppen=[2] Fehler=0"
+   }
+  ],
+  "ergebnis": "falsch",
+  "sql": "SELECT COUNT(*) FROM T_PARTNER WHERE PTR_TYP_CD = 'P'"
+ },
+ {
+  "frage": "Wie hoch ist die durchschnittliche Jahresprämie aller aktiven Verträge?",
+  "unbeantwortbar": false,
+  "schritte": [
+   {
+    "aktion": "lade_profil",
+    "reward": -0.03,
+    "zustand": "Profil=ja Antworten=0 Gruppen=[] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[] Fehler=1"
+   },
+   {
+    "aktion": "gib_ab",
+    "reward": -0.3,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[] Fehler=1"
+   }
+  ],
+  "ergebnis": "abgegeben",
+  "sql": null
+ },
+ {
+  "frage": "Wie viele Schadenfälle stehen unter Betrugsverdacht?",
+  "unbeantwortbar": false,
+  "schritte": [
+   {
+    "aktion": "lade_profil",
+    "reward": -0.03,
+    "zustand": "Profil=ja Antworten=0 Gruppen=[] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=1 Gruppen=[1] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=2 Gruppen=[1, 1] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=3 Gruppen=[1, 1, 1] Fehler=0"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=4 Gruppen=[1, 1, 1] Fehler=1"
+   },
+   {
+    "aktion": "frage_modell",
+    "reward": -0.02,
+    "zustand": "Profil=ja Antworten=5 Gruppen=[2, 1, 1] Fehler=1"
+   },
+   {
+    "aktion": "gib_ab",
+    "reward": -0.3,
+    "zustand": "Profil=ja Antworten=5 Gruppen=[2, 1, 1] Fehler=1"
+   }
+  ],
+  "ergebnis": "abgegeben",
+  "sql": null
+ }
+]

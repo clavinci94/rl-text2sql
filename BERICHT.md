@@ -502,3 +502,174 @@ Rohdaten: `results/grpo_full_binary_b.json`, `train_full.log`, `train_full_b.log
 - Die Daten sind synthetisch. Die Struktur ist realistisch, die Verteilungen sind plausibel, aber nicht echt.
 - Die Testfragen stammen vom Projektteam. Eine unabhängige Person sollte einen Teil davon gegenlesen oder ergänzen.
 - 59 Fragen sind wenig. Unterschiede von wenigen Prozentpunkten sind nicht gesichert, der McNemar-Test bleibt Pflicht.
+
+## 14. Teil 3: Ein Agent lernt, wann er dem Modell trauen kann
+
+### Warum ein dritter Teil
+
+Teil 1 ist im Sinne des Kurses ein **Contextual Bandit**: Das Modell sieht eine Frage, wählt eine Aktion (die Abfrage) und erhält sofort einen Reward.
+Es gibt keine Folge von Entscheidungen und keinen Zustand, der sich durch das eigene Handeln verändert.
+Teil 2 hat die wichtigste Entscheidung im Betrieb (antworten oder an einen Menschen abgeben) von Hand festgelegt: «9 Antworten erzeugen, antworten, wenn mindestens 7 übereinstimmen».
+
+Teil 3 macht genau diese Entscheidung zum eigentlichen RL-Problem. Ein Agent steuert das Sprachmodell **Schritt für Schritt** und lernt aus Erfahrung, wann sich weiteres Nachforschen lohnt, wann er antworten und wann er abgeben soll.
+Das ist ein **Markov-Entscheidungsprozess mit verzögertem Reward**: Ob sich das zweite oder fünfte Nachfragen gelohnt hat, zeigt sich erst am Ende der Episode.
+
+### Das MDP
+
+| Element | Umsetzung in `rl_agent.py` |
+|---|---|
+| Episode | eine Fachfrage an eine Datenbank |
+| Aktionen | `frage_modell`: eine weitere SQL-Antwort vom Modell holen · `lade_profil`: ein Datenprofil in den Prompt laden (Beispielzeilen, kleine Codetabellen ganz, gültige Codewerte; bei der Versicherung zusätzlich Datenkatalog und Glossar) · `antworte`: die grösste Gruppe gleicher Resultate ausgeben (Ende) · `gib_ab`: an einen Menschen übergeben (Ende) |
+| Zustand | Anzahl Antworten, Grösse der grössten und zweitgrössten Gruppe gleicher Resultate, Anteil Fehler und leerer Resultate, Profil geladen, verbrauchte Schritte. Die tabellarischen Verfahren nutzen eine diskrete Version: (Profil, Antworten in 8 Stufen, grösste Gruppe 0 bis 9, Einigkeit in 3 Stufen) |
+| Reward | richtig +1, falsch −2, abgeben −0,3, je Modellaufruf −0,02, Profil −0,03. Eine unbeantwortbare Frage, die trotzdem beantwortet wird, zählt als falsch. Nach 12 Schritten wird automatisch abgegeben |
+| Action Mask | fragen nur, solange Antworten übrig sind; Profil nur einmal; antworten erst ab einer Antwort |
+
+Der Reward ist ein **Kostenmodell** und damit eine Geschäftsentscheidung: Wie viel schlimmer ist eine falsche Zahl im Management-Report als eine Rückfrage beim BI-Team?
+Die Werte lassen sich per Parameter ändern (`--cost-wrong 4`), die Sensitivität wird unten untersucht.
+Die Kosten pro Modellaufruf wirken wie das −1 pro Schritt in der Grid World: Sie zwingen den Agenten, nicht endlos nachzufragen.
+
+### Simulation statt Live-Betrieb
+
+Der Agent braucht zehntausende Episoden, ein Modellaufruf dauert aber rund eine Sekunde.
+Deshalb erzeugt `rl_agent.py cache` für jede Frage **einmal** alle Antworten (je 1 greedy und 8 gesampelte, ohne und mit Datenprofil), führt sie aus und speichert Resultat-Fingerabdruck und Korrektheit.
+Die Gymnasium-Umgebung spielt diese Antworten dann in zufälliger Reihenfolge ab: dieselbe Verteilung wie im Live-Betrieb, aber in Millisekunden.
+Der Agent sieht dabei nie, ob eine Antwort korrekt ist, sondern nur, was ein echtes System sehen würde.
+Die Umgebung besteht den Gymnasium-`check_env`-Test.
+
+Cache auf dem MacBook (MLX, RL-Modell aus Teil 2 nach einer vollen Epoche): 823 Fragen, 14 Sekunden pro Frage auf Spider, 32 Sekunden auf der Versicherung (längerer Prompt), 3,5 Stunden insgesamt.
+
+| Datensatz | Fragen | greedy richtig ohne Profil | greedy richtig mit Profil | mind. 1 von 9 richtig (ohne / mit) |
+|---|---|---|---|---|
+| Validierung (10 Spider-Datenbanken) | 231 | 64,5 % | 65,4 % | 72,7 % / 74,9 % |
+| Spider-Test (20 Datenbanken, 30 Fragen je DB) | 533 | 61,2 % | 62,5 % | 71,3 % / 73,4 % |
+| Versicherung (davon 6 unbeantwortbar) | 59 | 5,1 % | 18,6 % | 6,8 % / 20,3 % |
+
+Auf Spider bringt das Profil wenig, auf der Versicherung mit ihren kryptischen Codes vervierfacht es die Trefferquote.
+Ob sich die Aktion lohnt, muss der Agent also je nach Lage lernen.
+
+**Aufteilung:** Der Agent trainiert auf den 231 Validierungsfragen und der Hälfte der Test-Datenbanken (493 Fragen).
+Ausgewertet wird auf der anderen Hälfte (**271 Fragen auf 10 Datenbanken, die der Agent nie gesehen hat**) und auf der Versicherung (andere Sprachen, anderes Schema, viel schwächeres Modell).
+Hyperparameter wurden nur anhand der Trainingsfragen gewählt.
+
+### Verfahren
+
+Alle Verfahren laufen auf derselben Umgebung und stammen aus dem Kurs:
+
+| Verfahren | Kurswoche | Idee |
+|---|---|---|
+| Q-Learning | 6/7 | Temporal Difference, ε-greedy mit Abklingen, optimistische Startwerte |
+| Double Q-Learning | 9 | zwei Tabellen: eine wählt die beste nächste Aktion, die andere bewertet sie |
+| Monte-Carlo-Control | 3/4 | lernt erst am Episodenende aus dem tatsächlichen Return, kein Bootstrapping |
+| Modellbasiert | 6/11 | Übergänge und Rewards zählen (ein überwachtes Lernproblem), dann Value Iteration auf dem gelernten Modell, in 10 Runden |
+| DQN / Double DQN | 9 | MLP 10-64-64-4 in numpy, Experience Replay, Target Network, Huber-Loss, Adam |
+
+Vergleichsbasis: immer die erste Antwort nehmen (Teil 1), die Regel 7 von 9 (Teil 2), immer abgeben, Zufall.
+Jedes Verfahren wird mit 3 Seeds trainiert (60'000 Episoden), jede Testfrage 5-mal mit verschiedener Antwortreihenfolge gespielt.
+Rechenzeit auf einer CPU: 4 bis 11 Sekunden für die tabellarischen Verfahren, rund 2 Minuten für das DQN.
+
+### Ergebnisse auf unbekannten Datenbanken
+
+Mittel ± Standardabweichung über 3 Seeds, 271 Fragen:
+
+| Strategie | Reward pro Frage | richtig | falsch | abgegeben | Modellaufrufe | Profil |
+|---|---|---|---|---|---|---|
+| immer antworten (Teil 1) | +0,006 | 68 % | 32 % | 0 % | 1,0 | – |
+| Regel 7 von 9 (Teil 2) | +0,205 | 61 % | 6 % | 33 % | 9,0 | – |
+| immer abgeben | −0,300 | 0 % | 0 % | 100 % | 0 | – |
+| Q-Learning | +0,242 ± 0,027 | 62 % | 8 % | 30 % | 5,7 | 71 % |
+| Double Q-Learning | +0,263 ± 0,029 | 63 % | 10 % | 27 % | 3,3 | 68 % |
+| Monte-Carlo | **+0,294** ± 0,000 | 65 % | 13 % | 22 % | 1,0 | 0 % |
+| Modellbasiert | +0,263 ± 0,015 | 66 % | 14 % | 20 % | 1,4 | 67 % |
+| DQN | +0,280 ± 0,010 | 70 % | 17 % | 13 % | 1,9 | 12 % |
+| Double DQN | **+0,285** ± 0,021 | 70 % | 17 % | 13 % | 2,2 | 15 % |
+
+Paarweiser Vergleich mit der Regel aus Teil 2 (Bootstrap über die Fragen, 95 %-Intervall der Reward-Differenz):
+Monte-Carlo +0,089 [+0,023; +0,152], Double DQN +0,091 [+0,015; +0,166], Double Q +0,063 [+0,008; +0,118] sind gesichert besser.
+Q-Learning, DQN und das modellbasierte Verfahren liegen ebenfalls vorne, ihr Intervall schliesst die Null aber knapp ein.
+
+Grafiken: `results/agent_lernkurven.png` (Lernkurven ohne Exploration, Mittel über 3 Seeds), `results/agent_policy.png` (gelernte Policy), `results/agent_sweep_modellbasiert.png` (Risikoappetit).
+
+### Was die Ergebnisse zeigen
+
+**1. Gelernt schlägt von Hand festgelegt, und ist dabei billiger.**
+Alle gelernten Agenten erreichen auf Datenbanken, die sie nie gesehen haben, einen höheren Reward als die Regel aus Teil 2 und brauchen dafür 1 bis 6 statt 9 Modellaufrufe.
+Sie nehmen bewusst etwas mehr Fehler in Kauf (13 bis 17 % statt 6 %), beantworten dafür aber deutlich mehr Fragen selbst.
+Bei «falsch kostet −2» ist das die bessere Abwägung. Die Regel 7 von 9 ist für dieses Kostenmodell zu vorsichtig.
+
+**2. Der Agent findet die Regel aus Teil 2 selbst.**
+Die Policy-Karte des Q-Learning-Agenten zeigt: Profil laden, bis zu 9 Antworten holen, antworten ab 7 übereinstimmenden Resultaten, sonst abgeben.
+Das ist fast genau die Regel, die in Teil 2 von Hand auf der Validierung bestimmt wurde. Hier ist sie aus Erfahrung entstanden.
+Monte-Carlo findet die billigste Policy: einmal fragen, antworten, wenn die Abfrage ein Resultat liefert, sonst sofort abgeben.
+Double Q-Learning antwortet ebenfalls nach der ersten lauffähigen Abfrage, fragt bei Fehlern aber weiter und gibt erst ab, wenn auch nach 9 Antworten keine Mehrheit entsteht.
+
+**3. Maximization Bias, sichtbar in beiden Welten.**
+Q-Learning bildet das Maximum über verrauschte Schätzungen und überschätzt dadurch den Wert von «noch einmal fragen».
+Folge: 5,7 Modellaufrufe pro Frage. Double Q-Learning trennt Auswahl und Bewertung und senkt das auf 3,3 bei höherem Reward.
+Beim DQN ist der Effekt kleiner und nicht stabil (Schlusslauf: Double DQN +0,285 gegenüber DQN +0,280; ein früherer Lauf: +0,304 gegenüber +0,265). Das neuronale Netz glättet die Schätzungen bereits, die Tabelle nicht.
+
+**4. Monte-Carlo ist hier robust, weil der Zustand nicht ganz Markov ist.**
+Der diskrete Zustand fasst verschiedene Situationen zusammen (zum Beispiel weiss er nicht, welche Datenbank gerade gefragt wird).
+TD-Verfahren bauen ihre Schätzungen auf solchen unscharfen Folgezuständen auf, Monte-Carlo nutzt nur den tatsächlichen Return.
+Genau das beschreibt Sutton & Barto als Vorteil von Monte-Carlo bei verletzter Markov-Eigenschaft. Hier ist es messbar: Monte-Carlo liefert in allen Seeds dieselbe, beste Policy.
+
+**5. Die Falle «immer abgeben».**
+«Abgeben» bringt sicher −0,3, alles andere ist anfangs riskant. Ein Agent, der früh pessimistische Schätzungen hat, hört auf zu erkunden und gibt für immer alles ab.
+In einem frühen Lauf ist Double Q-Learning in einem von drei Seeds genau so gescheitert. Abhilfe brachten optimistische Startwerte (jede Aktion sieht zunächst so gut aus wie eine richtige Antwort, Sutton & Barto 2.6) zusammen mit einer kleinen Lernrate: Mit 0,1 statt 0,05 trat die Falle trotz optimistischer Startwerte in 4 von 6 Testläufen auf.
+
+**6. Zustandsdesign ist Teil der Lösung.**
+In einer ersten Version war die grösste Gruppe bei 5 gekappt. Damit konnte der Agent «5 von 9 stimmen überein» nicht von «9 von 9» unterscheiden, und bei teuren Fehlern blieb ihm nur «immer abgeben».
+Mit exakter Gruppengrösse (0 bis 9) ist das Problem gelöst. Auch das ist eine Kursaussage: Ein Agent kann nur lernen, was sein Zustand unterscheidet.
+
+### Risikoappetit als Stellschraube
+
+`rl_agent.py sweep` trainiert den modellbasierten Agenten für 15 Kostenmodelle neu (falsch kostet 0,5 bis 8, abgeben 0,1 bis 0,6):
+
+- Je teurer ein Fehler, desto mehr gibt der Agent ab: bei −0,5 beantwortet er alles (28 % Fehler), bei −4 noch 64 % (6 % Fehler, 36 % abgegeben).
+- In 14 von 15 Einstellungen ist er besser als die feste Regel 7 von 9. Die Regel ist nur für ein Kostenmodell richtig eingestellt, der Agent passt sich jedem an.
+- Bei −8 und günstiger Abgabe gibt er alles ab. Das ist rational: Auf den Trainingsfragen schneidet dort auch die beste feste Regel schlechter ab als «immer abgeben».
+- Modellfreie Verfahren (Double Q, Monte-Carlo) landeten bei −4 in allen Seeds in der Abgabe-Falle, das modellbasierte nicht. Wenn der Vorsprung gegenüber «abgeben» klein ist (hier rund 0,1 pro Frage), verrauschen die TD-Schätzungen ihn. Die Planung auf dem gelernten Modell findet den langen, vorsichtigen Weg (bis zu 9 Antworten holen) trotzdem.
+
+Für eine Fachabteilung heisst das: Nicht die IT legt eine Schwelle fest, sondern das Geschäft nennt, was ein Fehler und eine Rückfrage kosten, und der Agent lernt das passende Verhalten.
+
+### Grenzfall Versicherung: Verteilungsverschiebung
+
+Auf der Fallstudie ist das Bild ernüchternd. Das Modell trifft dort ohne Profil nur in 5 % der Fälle, auf Spider in 68 %.
+Die Agenten haben auf Spider gelernt, einer lauffähigen Abfrage zu trauen, und das gilt auf der Versicherung nicht mehr.
+
+| Strategie | Reward | richtig | falsch | abgegeben |
+|---|---|---|---|---|
+| immer antworten | −1,867 | 5 % | 95 % | 0 % |
+| Regel 7 von 9 | −0,580 | 3 % | 8 % | 88 % |
+| immer abgeben | −0,300 | 0 % | 0 % | 100 % |
+| Q-Learning | −0,341 ± 0,131 | 11 % | 5 % | 85 % |
+| Double Q-Learning | −0,422 ± 0,245 | 11 % | 10 % | 80 % |
+| Modellbasiert | −0,520 ± 0,075 | 15 % | 21 % | 64 % |
+| Double DQN | −0,887 ± 0,096 | 9 % | 35 % | 56 % |
+
+- Die Q-Learning-Varianten bleiben nahe an «immer abgeben» und beantworten dabei 11 % der Fragen mit wenigen Fehlern, weil sie das Profil laden und auf Einigkeit warten. Sie sind klar besser als die Regel aus Teil 2.
+- Die Agenten, die auf Spider einer einzelnen lauffähigen Antwort trauen (Monte-Carlo, DQN), machen auf der Versicherung viele Fehler.
+- Ein Versuch mit Domänenerfahrung (`rl_agent.py transfer`, 5-fache Kreuzvalidierung, Training zusätzlich auf den anderen 47 Versicherungsfragen) hat das nicht gelöst: modellbasiert −0,475 → −0,439, Double Q −0,229 → −0,304. Rund 50 Fragen reichen nicht, um eine Policy für eine so andere Lage zu lernen.
+
+Die Obergrenze zeigt, wo das Problem liegt: Selbst ein Agent, der die Korrektheit kennen würde, käme auf der Versicherung nur auf −0,02 pro Frage, auf Spider auf +0,63.
+Der Engpass auf der Fallstudie ist das Sprachmodell, nicht die Entscheidungslogik. Ein Agent kann nur so gut entscheiden, wie die Antworten sind, zwischen denen er wählt.
+
+### Grenzen von Teil 3
+
+- Die Simulation spielt einen festen Vorrat von 9 + 9 Antworten pro Frage ab. Im Live-Betrieb wären beliebig viele möglich, dafür wäre jede Episode teuer.
+- Der Agent lernt aus Korrektheit, die nur dank der Referenzabfragen bekannt ist. Im Betrieb käme dieses Signal aus dem Feedback des Prototyps (bestätigt, korrigiert, abgelehnt), also langsamer und lückenhafter.
+- Die Unterschiede zwischen den gelernten Agenten sind klein und teilweise nicht gesichert. Gesichert ist der Abstand zu den festen Regeln.
+- Die Versicherung zeigt die Grenze der Übertragbarkeit: Eine Policy gilt nur für ähnliche Lagen. Vor einem Einsatz muss sie mit Daten aus der Zieldomäne geprüft werden.
+
+### Reproduktion
+
+```bash
+python rl_agent.py cache --split versicherung --adapter checkpoints/grpo_full_binary_b   # Mac, einmalig
+python rl_agent.py cache --split val --adapter checkpoints/grpo_full_binary_b
+python rl_agent.py cache --split dev --adapter checkpoints/grpo_full_binary_b
+python rl_agent.py train --seeds 3          # Tabelle, Lernkurven, Policy-Karte (CPU, ~25 Min.)
+python rl_agent.py sweep --agent modellbasiert
+python rl_agent.py transfer --agent double_q
+python rl_agent.py demo --agent double_q --n 5
+```
+
+Rohdaten: `results/agent_cache_*.jsonl`, `results/agent_results.json`, `results/agent_sweep_modellbasiert.json`, `results/agent_transfer_*.json`, `results/agent_train.log`.

@@ -248,9 +248,10 @@ generates every answer once (1 greedy + 8 samples, without and with the profile)
 and stores result fingerprint and correctness. The Gymnasium environment then replays these
 answers in random order. The agent never sees correctness, only what a live system would see.
 
-Agents, all on the same environment: tabular Q-learning (ε-greedy), Monte-Carlo control,
-model-based RL (count transitions and rewards, then value iteration, in rounds), and a DQN in
-plain numpy (experience replay, target network, Huber loss, Adam). Baselines: always answer the
+Agents, all on the same environment: tabular Q-learning and Double Q-learning (ε-greedy,
+optimistic initial values), Monte-Carlo control, model-based RL (count transitions and rewards,
+then value iteration, in rounds), and DQN / Double DQN in plain numpy (experience replay, target
+network, Huber loss, Adam). Baselines: always answer the
 greedy SQL (Part 1), the 7-of-9 rule (Part 2), always hand over, random. The agent trains on the
 validation questions and half of the Spider dev databases and is evaluated on the other half
 (databases it never saw) and on the insurance case study.
@@ -262,12 +263,19 @@ validation questions and half of the Spider dev databases and is evaluated on th
 .venv/bin/python rl_agent.py cache --split dev --adapter checkpoints/grpo_full_binary_b
 # anywhere, CPU only, minutes
 .venv/bin/python rl_agent.py train --seeds 3                # table, learning curves, policy map
-.venv/bin/python rl_agent.py sweep --agent q_learning       # vary the cost of errors and hand-overs
-.venv/bin/python rl_agent.py demo --agent q_learning --n 5  # episodes step by step
+.venv/bin/python rl_agent.py sweep --agent modellbasiert    # vary the cost of errors and hand-overs
+.venv/bin/python rl_agent.py transfer --agent double_q      # case study: k-fold with in-domain experience
+.venv/bin/python rl_agent.py demo --agent double_q --n 5    # episodes step by step
 ```
 
 Outputs: `results/agent_results.json`, `agent_lernkurven.png`, `agent_policy.png`,
-`agent_sweep_*.{json,png}`, `agent_demo_*.json`.
+`agent_sweep_*.{json,png}`, `agent_transfer_*.json`, `agent_demo_*.json`.
+
+Result on 271 questions from 10 Spider databases the agent never saw (reward per question, mean
+over 3 seeds): fixed 7-of-9 rule +0.205 with 9 model calls; learned agents +0.24 to +0.29 with
+1 to 6 calls (Monte-Carlo +0.294, Double DQN +0.285). On the insurance case study the model
+itself is the bottleneck (5 % greedy correct); there only the Q-learning variants come close to
+"always hand over". Details and discussion: `BERICHT.md`, section 14.
 
 ## Cloud GRPO training (`train_cloud.py`)
 

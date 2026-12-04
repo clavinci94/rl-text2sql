@@ -1,0 +1,12 @@
+nur_spider {'reward_mean': -0.4753, 'richtig': 0.0644, 'falsch': 0.1186, 'abgegeben': 0.817, 'modellaufrufe_mittel': 2.8334, 'profil_genutzt': 0.0226, 'reward_pro_seed': [-0.4808, -0.4968, -0.4498]}
+mit_fallstudie {'reward_mean': -0.4393, 'richtig': 0.0565, 'falsch': 0.0938, 'abgegeben': 0.8497, 'modellaufrufe_mittel': 2.1635, 'profil_genutzt': 0.3356, 'reward_pro_seed': [-0.4524, -0.4553, -0.4134]}
+immer_abgeben {'reward_mean': -0.3, 'richtig': 0.0, 'falsch': 0.0, 'abgegeben': 1.0, 'modellaufrufe_mittel': 0.0}
+regel_7_von_9 {'reward_mean': -0.58, 'richtig': 0.0339, 'falsch': 0.0847, 'abgegeben': 0.8814, 'modellaufrufe_mittel': 9.0}
+immer_antworten {'reward_mean': -1.8675, 'richtig': 0.0508, 'falsch': 0.9492, 'abgegeben': 0.0, 'modellaufrufe_mittel': 1.0}
+written: /home/claude/rl-text2sql/results/agent_transfer_modellbasiert.json
+nur_spider {'reward_mean': -0.2294, 'richtig': 0.1491, 'falsch': 0.0328, 'abgegeben': 0.8181, 'modellaufrufe_mittel': 1.8792, 'profil_genutzt': 1.0, 'reward_pro_seed': [-0.2192, -0.2218, -0.252]}
+mit_fallstudie {'reward_mean': -0.3042, 'richtig': 0.0757, 'falsch': 0.0316, 'abgegeben': 0.8927, 'modellaufrufe_mittel': 1.6584, 'profil_genutzt': 0.522, 'reward_pro_seed': [-0.2823, -0.2641, -0.371]}
+immer_abgeben {'reward_mean': -0.3, 'richtig': 0.0, 'falsch': 0.0, 'abgegeben': 1.0, 'modellaufrufe_mittel': 0.0}
+regel_7_von_9 {'reward_mean': -0.58, 'richtig': 0.0339, 'falsch': 0.0847, 'abgegeben': 0.8814, 'modellaufrufe_mittel': 9.0}
+immer_antworten {'reward_mean': -1.8675, 'richtig': 0.0508, 'falsch': 0.9492, 'abgegeben': 0.0, 'modellaufrufe_mittel': 1.0}
+written: /home/claude/rl-text2sql/results/agent_transfer_double_q.json
