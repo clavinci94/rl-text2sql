@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rl-text2sql Film</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* One film over the whole project. The page plays it live (space = pause, arrows = chapters);
+   record.js films the same scenes frame by frame into an MP4. */
+:root{--font-display:"Space Grotesk","Segoe UI",system-ui,sans-serif;--font-body:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;--font-mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#04080c;color:#e8eef4;font-family:var(--font-body);-webkit-font-smoothing:antialiased;overflow:hidden}
+#box{position:absolute;overflow:hidden;background:#0c141c}
+.stage{position:absolute;left:0;top:0;width:1600px;height:900px;transform-origin:0 0;overflow:hidden;background:#0c141c;color:#e8eef4;
+  --acc:#4a90e8;--ok:#2fbf55;--crit:#e5534b;--warn:#f2b01e;--prof:#eda100;--mut:#71849a;--fg2:#a3b3c2;--line:#2a3d52;--panel:#142130;--panel2:#1b2b3c}
+.stage *{box-sizing:border-box}
+.stage .a{position:absolute}
+.stage .hl{font-family:var(--font-display);font-weight:600;font-size:50px;line-height:1.1;letter-spacing:-.01em}
+.stage .hl .acc{color:var(--acc)}
+.stage .panel{background:var(--panel);border:1.5px solid var(--line);border-radius:16px}
+.stage .mono{font-family:var(--font-mono)}
+.stage .lbl{font-family:var(--font-mono);font-size:16px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.stage .chip{display:inline-flex;align-items:center;gap:10px;background:var(--panel2);border:1.5px solid var(--line);border-radius:999px;padding:8px 18px;font-size:22px;white-space:nowrap}
+.stage .kw{color:#7fb4f2;font-weight:600}
+.stage .caret{display:inline-block;width:3px;height:1em;background:var(--acc);vertical-align:-3px;margin-left:2px}
+.stage svg{overflow:visible}
+.stage .big{font-family:var(--font-display);font-weight:600}
+#ui{position:fixed;left:0;right:0;bottom:0;height:46px;display:flex;align-items:center;gap:12px;padding:0 16px;font:13px var(--font-mono);color:#a3b3c2;background:linear-gradient(0deg,rgb(0 0 0 / .7),rgb(0 0 0 / 0));opacity:0;transition:opacity .3s}
+body:hover #ui{opacity:1}
+#ui button{background:none;border:1px solid rgb(255 255 255 / .25);color:#e8eef4;border-radius:6px;height:30px;min-width:30px;cursor:pointer;font:inherit}
+#bar{flex:1;height:18px;position:relative;cursor:pointer}
+#bar i{position:absolute;left:0;right:0;top:8px;height:3px;background:rgb(255 255 255 / .2)}
+#bar b{position:absolute;left:0;top:8px;height:3px;background:#4a90e8}
+body.rec #ui{display:none}
+</style>
+</head>
+<body>
+<div id="box"></div>
+<div id="ui"><button id="pp" aria-label="Abspielen">▶</button><span id="tm">0:00</span><div id="bar"><i></i><b id="fill"></b></div><span id="chn"></span></div>
+<script>
+(function(){
+/* ---------------- helpers ---------------- */
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const ez=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const P=(t,a,d=.6)=>ez(clamp((t-a)/d));
+const win=(t,a,b,d=.5)=>Math.min(P(t,a,d),1-P(t,b-d,d));
+const lerp=(a,b,p)=>a+(b-a)*p;
+const de=(x,d=1)=>x.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d,useGrouping:false});
+const sg=(x,d=3)=>(x>0?'+':x<0?'−':'±')+de(Math.abs(x),d);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const sqlHL=s=>esc(s).replace(/\b(SELECT|FROM|WHERE|JOIN|ON|AS|IN|AND|IS|NOT|NULL|DISTINCT|SUM|AVG|COUNT|count)\b/g,'<span class="kw">$1</span>');
+const px=v=>v+'px';
+function E(parent,cls,html,style){const e=document.createElement('div');if(cls)e.className=cls;if(html!=null)e.innerHTML=html;if(style)Object.assign(e.style,style);parent.appendChild(e);return e;}
+function at(parent,cls,x,y,w,h,html,extra){return E(parent,'a '+(cls||''),html,Object.assign({left:px(x),top:px(y)},w!=null?{width:px(w)}:{},h!=null?{height:px(h)}:{},extra||{}));}
+function show(el,p,dy=24,dx=0){el.style.opacity=p;el.style.transform=`translate(${(1-p)*dx}px,${(1-p)*dy}px)`;el.style.visibility=p<=0.001?'hidden':'visible';}
+function typed(el,txt,t,a,cps,html){const n=Math.floor(clamp((t-a)*cps,0,txt.length));const going=t>=a&&n<txt.length;
+  const s=txt.slice(0,n);el.innerHTML=(html?html(s):esc(s))+(going?'<span class="caret"></span>':'');}
+const SVG='http://www.w3.org/2000/svg';
+function S(parent,tag,attrs,text){const e=document.createElementNS(SVG,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;parent.appendChild(e);return e;}
+function svgAt(parent,x,y,w,h){const s=document.createElementNS(SVG,'svg');s.setAttribute('class','a');s.setAttribute('width',w);s.setAttribute('height',h);s.setAttribute('viewBox',`0 0 ${w} ${h}`);s.style.left=px(x);s.style.top=px(y);parent.appendChild(s);return s;}
+function drawLen(path,p){const L=path.getTotalLength();path.style.strokeDasharray=L;path.style.strokeDashoffset=L*(1-p);}
+const T=(x,y,txt,o={})=>Object.assign({x,y,fill:'#a3b3c2','font-size':18,'font-family':'IBM Plex Sans'},o);
+function person(parent,x,y,col='#a3b3c2'){const s=svgAt(parent,x,y,140,190);S(s,'circle',{cx:70,cy:44,r:36,fill:col});S(s,'path',{d:'M10 190 C10 118 40 96 70 96 C100 96 130 118 130 190 Z',fill:col});return s;}
+function dbIcon(parent,x,y,w=150){const s=svgAt(parent,x,y,w,w*1.1);s.setAttribute('viewBox','0 0 150 165');
+  [0,45,90].forEach(o=>S(s,'path',{d:`M10 ${30+o} v30 a65 20 0 0 0 130 0 v-30`,fill:'#1b2b3c',stroke:'#4a90e8','stroke-width':3}));
+  S(s,'ellipse',{cx:75,cy:30,rx:65,ry:20,fill:'#22384f',stroke:'#4a90e8','stroke-width':3});return s;}
+const C={acc:'#4a90e8',ok:'#2fbf55',crit:'#e5534b',warn:'#f2b01e',prof:'#eda100',mut:'#71849a',fg2:'#a3b3c2',line:'#2a3d52',grid:'#22344a'};
+const ACT={fragen:['#4a90e8','fragen'],profil:['#9b7be8','Profil laden'],antworten:['#2fbf55','antworten'],abgeben:['#f2b01e','abgeben']};
+const hl=(root,html)=>at(root,'hl',80,64,1440,null,html);
+
+/* ---------------- data (all from results/ in this repo) ---------------- */
+// Teil 1: GRPO-Gruppe, Beispiel aus Spider (concert_singer)
+const GROUP=[['SELECT COUNT(*) FROM singer','ok'],['SELECT COUNT(*) FROM singer','ok'],['SELECT COUNT(*) FROM concert','wrong'],['SELECT COUNT(Singer_ID) FROM singer','ok'],
+  ['SELECT COUNT(*) FROM singer WHERE Age > 30','wrong'],['SELECT COUNT(*) FROM singer','ok'],['SELECT COUNT(*) FROM singers','err'],['SELECT count(DISTINCT Name) FROM singer','ok']];
+// Reward Hacking: Anteil korrekter Antworten im Training, Schritt 10 bis 210 (Längenstrafe auf alle Antworten)
+const COLL=[43.8,51.2,30.0,50.0,36.2,28.1,35.6,23.7,25.0,28.7,8.1,13.1,0,0,0,0,0,0,0,0,0];
+// Teil 3: Lernkurven (Reward pro Frage ohne Exploration, Mittel über 3 Seeds), results/agent_results.json
+const CURVES={
+ 'Q-Learning':['#86b6ef',[-0.298,-0.126,-0.154,-0.111,-0.098,-0.07,-0.142,-0.239,-0.197,-0.072,-0.154,-0.081,-0.118,-0.128,-0.192,-0.018,-0.027,-0.063,-0.06,0.003,-0.007,0.01,0.014,0.045,0.062,0.024,0.114,0.048,0.077,0.122,0.071]],
+ 'Double Q':['#2a78d6',[-0.298,-0.211,-0.137,-0.063,-0.172,-0.094,-0.146,-0.09,-0.144,-0.308,-0.251,-0.295,-0.206,-0.047,-0.016,-0.032,0.08,0.019,0.031,0.071,0.082,0.053,0.103,0.109,0.125,0.071,0.128,0.132,0.137,0.158,0.108]],
+ 'Monte-Carlo':['#eb6834',[-0.302,0.141,0.147,0.147,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152,0.152]],
+ 'Double DQN':['#e87ba4',[-0.398,-0.303,-0.316,-0.318,-0.314,-0.105,-0.171,0.055,0.045,0.031,0.078,0.1,-0.098,0.075,0.115,0.117,0.13,0.142,0.134,0.163,0.132,0.142,0.152,0.126,0.158,0.131,0.119,0.157,0.134,0.145,0.137]]};
+const smooth=a=>a.map((v,i)=>{const w=a.slice(Math.max(0,i-1),i+2);return w.reduce((s,x)=>s+x,0)/w.length;});
+// Ergebnis auf 271 Fragen, 10 unbekannte Datenbanken
+const RES=[['immer antworten (Teil 1)',0.006,1.0,'base'],['Regel 7 von 9 (Teil 2)',0.205,9.0,'base'],['Q-Learning',0.242,5.7],['Double Q-Learning',0.263,3.3],['Modellbasiert',0.263,1.4],['Double DQN',0.285,2.2],['Monte-Carlo',0.294,1.0]];
+// Risikoappetit: modellbasierter Agent, Abgabe kostet 0,3 (results/agent_sweep_modellbasiert.json)
+const SWEEP=[[0.5,0,28.6],[1,16.4,14.9],[2,24.9,10.6],[4,36.2,6.1],[8,100,0]];
+// Versicherung (59 Fragen)
+const VERS=[['immer antworten',-1.867],['Regel 7 von 9',-0.580],['Double DQN',-0.887],['Q-Learning',-0.341],['immer abgeben',-0.300]];
+// Demo: Double Q-Learning auf der Fallstudie, Antworten aus results/agent_cache_versicherung.jsonl
+const EPIS=[
+ {q:'Wie viele aktive Verträge gibt es?',dur:10.5,steps:[['profil'],['fragen',"SELECT COUNT(*) FROM T_VERTRAG WHERE STAT_CD = 'AKT'","3'541",'a'],['fragen',"SELECT COUNT(*) FROM T_VERTRAG WHERE STAT_CD = 'AKT'","3'541",'a'],['antworten']],
+  end:'ok',note:'Zwei Antworten, gleiches Resultat: Der Agent antwortet.'},
+ {q:'Quanti clienti abitano in Ticino?',dur:10.5,steps:[['profil'],['fragen',"SELECT COUNT(*) FROM T_PARTNER WHERE KT_CD = 'TI'",'90','a'],['fragen',"SELECT COUNT(*) FROM T_PARTNER WHERE KT_CD = (SELECT KT_CD FROM T_KANTON WHERE REGION = 'Tessin')",'90','a'],['antworten']],
+  end:'ok',note:'Zwei verschiedene Abfragen, dasselbe Resultat. Das zählt als Einigkeit.'},
+ {q:'Wie viele Schadenfälle stehen unter Betrugsverdacht?',dur:13,steps:[['profil'],
+   ['fragen',"SELECT SUM(BETRAG) FROM T_SCH_ZLG WHERE BETRAG > 0 AND EMPF_TYP_CD = 'KUNDE'","5'997'146.96",'a'],
+   ['fragen','SELECT COUNT(*) FROM T_SCH_ZLG WHERE BETRAG IS NOT NULL',"2'857",'b'],
+   ['fragen','SELECT SUM(BETRAG) FROM T_SCH_ZLG WHERE BETRAG > 0 AND BETRAG IS NOT NULL',"9'358'123.19",'c'],
+   ['fragen',"SELECT SUM(BETRAG) FROM T_SCHADEN WHERE BETRAG > 0 AND STAT_CD = 'OFF'",'Fehler: Spalte BETRAG fehlt',null],
+   ['fragen',"SELECT SUM(BETRAG) FROM T_SCH_ZLG WHERE BETRAG > 0 AND EMPF_TYP_CD = 'KUNDE'","5'997'146.96",'a'],['abgeben']],
+  end:'esc',note:'Nach 5 Antworten keine Mehrheit: Der Agent gibt an einen Menschen ab.'},
+ {q:'Wie hoch war der Gewinn der Generalagentur Bern im Jahr 2025?',dur:9,steps:[['profil'],['fragen',"SELECT JPRAEMIE FROM T_SCHADEN WHERE SB_MA_ID IN (SELECT AGT_ID FROM T_AGENTUR …)",'Fehler: Spalte JPRAEMIE fehlt',null],['abgeben']],
+  end:'esc',note:'Die Datenbank kennt keinen Gewinn. Abgeben ist hier die richtige Antwort.'},
+ {q:'Wie viele Unternehmen sind bei uns Kunde?',dur:11,steps:[['profil'],['fragen',"SELECT COUNT(*) FROM T_PARTNER WHERE PTR_TYP_CD = 'P'","2'234",'a'],['fragen',"SELECT COUNT(*) FROM T_PARTNER WHERE PTR_TYP_CD = 'P';","2'234",'a'],['antworten']],
+  end:'bad',note:'Auch der Agent irrt: zweimal derselbe Fehler (P heisst Privatperson, nicht Unternehmen).'}];
+const COST={profil:-0.03,fragen:-0.02,abgeben:-0.3};
+
+/* ---------------- chapters ---------------- */
+const CH=[];
+
+CH.push({name:'Titel',dur:7,make(root){
+  const e=at(root,'lbl',0,300,1600,null,'Modul Reinforcement Learning · FHNW',{textAlign:'center',color:'#7fb4f2'});
+  const h=at(root,'big',0,350,1600,null,'Wann darf man einem<br>Sprachmodell trauen?',{textAlign:'center',fontSize:'78px',lineHeight:'1.05'});
+  const s=at(root,'',0,545,1600,null,'Ein Agent lernt es durch Ausprobieren',{textAlign:'center',fontSize:'30px',color:'#a3b3c2'});
+  const n=at(root,'mono',0,640,1600,null,'Claudio Vinci',{textAlign:'center',fontSize:'20px',color:'#71849a'});
+  return t=>{show(e,P(t,.3),12);show(h,P(t,.6,.8),20);show(s,P(t,1.6),14);show(n,P(t,2.4),10);
+    const out=1-P(t,6.2,.7);root.style.opacity=out;};
+}});
+
+CH.push({name:'Problem',dur:16,make(root){
+  const h=hl(root,'Fachleute haben Fragen. Die Antwort steckt in der <span class="acc">Datenbank</span>.');
+  const pe=person(root,90,250);const pl=at(root,'lbl',60,452,200,null,'Sachbearbeiterin',{textAlign:'center'});
+  const bub=at(root,'panel',250,200,470,null,'',{padding:'20px 24px',fontSize:'28px',lineHeight:'1.3',borderRadius:'20px 20px 20px 4px'});
+  const sq=at(root,'panel',760,200,560,170,'<div class="lbl" style="margin-bottom:12px">Jemand muss das in SQL übersetzen</div><div class="mono s" style="font-size:22px;line-height:1.5"></div>',{padding:'20px 24px'});
+  const db=dbIcon(root,1385,205,110);const res=at(root,'chip',1360,355,null,null,"3'541",{fontSize:'26px',fontFamily:'var(--font-mono)',borderColor:'#2fbf55'});
+  const ar=svgAt(root,0,0,1600,900);const a1=S(ar,'path',{d:'M725 285 L755 285',stroke:'#71849a','stroke-width':3,fill:'none'});const a2=S(ar,'path',{d:'M1325 285 L1378 285',stroke:'#71849a','stroke-width':3,fill:'none'});
+  const parts=[['Teil 1','Ein kleines Modell lernt SQL','RL auf dem Sprachmodell'],['Teil 2','Vom Benchmark zum Werkzeug','Firmendatenbank, Mehrheitsentscheid'],['Teil 3','Ein Agent lernt, wann er dem Modell traut','Folge von Entscheidungen: ein MDP']];
+  const cards=parts.map((p,i)=>at(root,'panel',80+i*490,540,450,170,`<div class="lbl" style="color:${i==2?'#7fb4f2':''}">${p[0]}</div><div class="big" style="font-size:29px;margin:10px 0 8px;line-height:1.15">${p[1]}</div><div style="font-size:20px;color:#a3b3c2">${p[2]}</div>`,{padding:'22px 26px',borderColor:i==2?'#4a90e8':'',background:i==2?'#16273a':''}));
+  const loc=at(root,'',80,760,1440,null,'Alles lokal: Qwen2.5-Coder mit 0,5 Mrd. Parametern auf einem MacBook. Firmendaten verlassen das Haus nicht.',{fontSize:'22px',color:'#a3b3c2'});
+  const SQL="SELECT COUNT(*) FROM T_VERTRAG WHERE STAT_CD = 'AKT'";
+  return t=>{show(h,P(t,0),16);show(pe,P(t,.6),16);show(pl,P(t,.6),16);show(bub,P(t,1.2),12);typed(bub,'Wie viele aktive Verträge gibt es?',t,1.4,22);
+    show(sq,P(t,3.6),12);typed(sq.querySelector('.s'),SQL,t,4.0,16,sqlHL);a1.style.opacity=P(t,3.6);
+    a2.style.opacity=P(t,7.6);show(db,P(t,7.6),10);show(res,P(t,8.2),10);
+    cards.forEach((c,i)=>show(c,P(t,9.6+i*.9),20));show(loc,P(t,12.6),10);};
+}});
+
+CH.push({name:'Teil 1',dur:32,make(root){
+  const h=hl(root,'Teil 1 · Das Modell lernt SQL durch <span class="acc">Ausprobieren</span>');
+  const g=E(root,'a','',{inset:0});
+  const rw=at(g,'chip',80,150,null,null,'Reward: 1, wenn das Resultat stimmt, sonst 0. Die Datenbank prüft, kein Mensch.',{fontSize:'21px'});
+  const q=at(g,'panel',80,235,400,null,'<div class="lbl" style="margin-bottom:10px">Frage aus Spider</div><div style="font-size:26px;line-height:1.3">How many singers do we have?</div><div class="mono" style="font-size:15px;color:#a3b3c2;margin-top:12px">singer(Singer_ID, Name, Age, …)</div>',{padding:'20px 24px'});
+  const m=at(g,'',165,500,230,230,'<div class="big" style="font-size:30px">Qwen 0.5B</div><div style="font-size:19px;color:#a3b3c2">Policy π</div>',{borderRadius:'50%',border:'3px solid #4a90e8',background:'#16273a',display:'grid',placeContent:'center',textAlign:'center'});
+  const mean=5/8,sd=Math.sqrt(mean*(1-mean));
+  const cards=GROUP.map((x,i)=>{const ok=x[1]=='ok';const r=ok?1:0;const adv=(r-mean)/sd;
+    const c=at(g,'panel',560+(i%4)*246,235+Math.floor(i/4)*196,230,180,'',{padding:'12px 14px',borderRadius:'12px'});
+    c.innerHTML=`<div class="mono" style="font-size:13px;color:#71849a">Antwort ${i+1}</div><div class="mono" style="font-size:15px;line-height:1.45;margin-top:6px;height:66px">${sqlHL(x[0])}</div>
+     <div class="st" style="font-size:17px;margin-top:6px;color:${ok?C.ok:x[1]=='err'?C.warn:C.crit}">${ok?'✓ richtig':x[1]=='err'?'✕ Fehler':'✕ falsch'} <span style="float:right;color:#e8eef4" class="mono">r = ${r}</span></div>
+     <div class="ad mono" style="font-size:16px;margin-top:6px;color:${ok?C.ok:C.crit}">Vorteil ${sg(adv,2)}</div>`;return c;});
+  const ex=at(g,'',560,640,970,null,`Gruppenmittel ${de(mean,3)}. Was besser war als der Schnitt, wird wahrscheinlicher, der Rest unwahrscheinlicher. <b style="color:#7fb4f2">GRPO</b>`,{fontSize:'23px',lineHeight:'1.4'});
+  const ar=svgAt(g,0,0,1600,900);const up=S(ar,'path',{d:'M590 760 C 500 780 430 720 398 650',stroke:'#4a90e8','stroke-width':3,fill:'none','stroke-dasharray':'8 7'});
+  const upl=at(g,'mono',600,740,null,null,'Update der Policy, dann die nächste Frage',{fontSize:'17px',color:'#7fb4f2'});
+  // results
+  const r=E(root,'a','',{inset:0});
+  const rl=at(r,'lbl',80,170,1000,null,"Trefferquote auf 1'034 Testfragen · 20 Datenbanken, die das Modell nie gesehen hat");
+  const BARS=[['Basismodell',45.3,'#71849a'],['nach 200 Trainingsfragen',52.5,'#2a78d6'],["nach 1 Epoche (6'076 Fragen)",57.4,'#4a90e8']];
+  const bs=svgAt(r,80,210,1000,520);const Y0=470,sc=7.2;
+  S(bs,'line',{x1:0,x2:940,y1:Y0,y2:Y0,stroke:'#71849a','stroke-width':2});
+  const bb=BARS.map((b,i)=>{const x=40+i*300;const rr=S(bs,'rect',{x,width:200,rx:6,fill:b[2]});const v=S(bs,'text',T(x+100,0,'',{'text-anchor':'middle',fill:'#e8eef4','font-size':40,'font-family':'Space Grotesk','font-weight':600}));
+    S(bs,'text',T(x+100,Y0+34,'',{'text-anchor':'middle','font-size':20}),b[0]);return {rr,v,b};});
+  const z=at(r,'chip',1130,260,null,null,'gesichert: McNemar z = 8,2',{fontSize:'21px'});
+  const lc=at(r,'chip',1130,325,null,null,'1,8 GB · 0,7 s pro Frage',{fontSize:'21px'});
+  const band=at(r,'panel',1130,410,400,null,'<div class="lbl" style="margin-bottom:10px">Im Sinne des Kurses</div><div style="font-size:23px;line-height:1.4">ein <b>Contextual Bandit</b>: eine Frage, eine Antwort, sofort ein Reward. Noch keine Folge von Entscheidungen.</div>',{padding:'20px 24px'});
+  return t=>{show(h,P(t,0),16);
+    const gOut=1-P(t,15.2,.7);g.style.opacity=gOut;
+    show(rw,P(t,.6),10);show(q,P(t,1.2),14);show(m,P(t,1.8),14);
+    cards.forEach((c,i)=>{show(c,P(t,2.6+i*.3,.5),18);const s=c.querySelector('.st');s.style.opacity=P(t,5.6+i*.25,.4);c.querySelector('.ad').style.opacity=P(t,9+i*.12,.4);
+      c.style.borderColor=t>9.5?(GROUP[i][1]=='ok'?'#2f7a47':'#7a3434'):'';});
+    show(ex,P(t,9.6),10);up.style.opacity=P(t,12);drawLen(up,P(t,12,1.2));show(upl,P(t,12.6),6);
+    r.style.visibility=t>15.5?'visible':'hidden';
+    show(rl,P(t,16),8);bb.forEach((o,i)=>{const p=P(t,16.6+i*1.4,1.2);const hh=o.b[1]*sc*p;o.rr.setAttribute('y',Y0-hh);o.rr.setAttribute('height',hh);o.v.setAttribute('y',Y0-hh-14);o.v.textContent=de(o.b[1]*p,1)+' %';o.v.style.opacity=p;});
+    show(z,P(t,21.4),10);show(lc,P(t,22.2),10);show(band,P(t,24),14);};
+}});
+
+CH.push({name:'Reward Hacking',dur:16,make(root){
+  const h=hl(root,'Reward Hacking: Das Modell optimiert, was <span class="acc">gemessen</span> wird');
+  const f=at(root,'chip',80,150,null,null,'Versuch: Reward = korrekt (1 oder 0) − 0,0002 pro Zeichen',{fontSize:'22px',fontFamily:'var(--font-mono)'});
+  const bS=svgAt(root,80,250,700,430);const B0=220,sc=62;
+  const vals=[-.024,-.024,-.024,-.024,-.024,-.024,-.024,0],adv=[-.378,-.378,-.378,-.378,-.378,-.378,-.378,2.646];
+  S(bS,'line',{x1:0,x2:680,y1:B0,y2:B0,stroke:'#71849a','stroke-width':2});
+  const bars=vals.map((v,i)=>{const r=S(bS,'rect',{x:i*84+10,width:60,rx:5,fill:i===7?C.ok:C.crit});const l=S(bS,'text',T(i*84+40,0,'',{'text-anchor':'middle',fill:'#e8eef4','font-size':17,'font-family':'JetBrains Mono'}));
+    const n=S(bS,'text',T(i*84+40,0,'',{'text-anchor':'middle','font-size':16}),i===7?'leer':'falsch');return {r,l,n};});
+  const bT=at(root,'',80,700,700,null,'',{fontSize:'25px',lineHeight:'1.35'});
+  const cS=svgAt(root,880,250,660,400);const X0=60,X1=640,Y0=360,Y1=20;const X=i=>X0+i/(COLL.length-1)*(X1-X0),Y=v=>Y0-v/60*(Y0-Y1);
+  [0,20,40,60].forEach(v=>{S(cS,'line',{x1:X0,x2:X1,y1:Y(v),y2:Y(v),stroke:C.grid});S(cS,'text',T(X0-12,Y(v)+6,'',{'text-anchor':'end','font-size':17}),v+' %');});
+  const cl=S(cS,'path',{d:COLL.map((v,i)=>(i?'L':'M')+X(i)+','+Y(v)).join(' '),fill:'none',stroke:'#ec835a','stroke-width':5,'stroke-linejoin':'round'});
+  S(cS,'text',T(X1,Y0+34,'',{'text-anchor':'end','font-size':17}),'Trainingsschritt 10 bis 210');
+  const cT=at(root,'lbl',940,215,600,null,'Anteil korrekter Antworten im Training');
+  const vT=at(root,'',940,690,600,null,'Validierung danach: <b class="big" style="color:#e5534b;font-size:34px">0,0 %</b>',{fontSize:'25px'});
+  const fix=at(root,'chip',80,790,null,null,'<span style="color:#2fbf55">✓</span> Gelernt: binärer Reward. Nur ein korrektes Resultat zählt.',{fontSize:'23px',borderColor:'#2f7a47'});
+  return t=>{show(h,P(t,0),16);show(f,P(t,.6),10);
+    const pa=P(t,5,1.2);
+    bars.forEach((b,i)=>{const s0=P(t,1.4+i*.12,.4);const v=lerp(vals[i]*25,adv[i],pa);const hh=Math.abs(v)*sc;const y=v>=0?B0-hh:B0;
+      b.r.setAttribute('y',y);b.r.setAttribute('height',Math.max(hh,s0>0?2:0));b.r.style.opacity=s0;
+      b.l.setAttribute('y',v>=0?y-10:y+hh+22);b.l.textContent=pa<.5?de(vals[i],3):sg(adv[i],2);b.l.style.opacity=s0;b.n.setAttribute('y',v>=0?B0+24:B0-10);b.n.style.opacity=s0;});
+    bT.innerHTML=t<5?'Alle 7 Antworten falsch, die leere Antwort ist minimal «besser».':'GRPO normiert die Unterschiede: <b style="color:#2fbf55">+2,65</b> fürs Aufgeben.';show(bT,P(t,2.4),8);
+    show(cS,P(t,7.4),0);show(cT,P(t,7.4),0);drawLen(cl,P(t,7.8,3.5));show(vT,P(t,11.4),8);show(fix,P(t,12.6),10);};
+}});
+
+CH.push({name:'Teil 2',dur:24,make(root){
+  const h=hl(root,'Teil 2 · Vom Benchmark zum <span class="acc">Werkzeug</span>');
+  const L=at(root,'panel',80,170,640,null,`<div class="lbl" style="margin-bottom:14px;color:#7fb4f2">Fallstudie Muster Versicherung AG · synthetisch</div>
+   <div style="font-size:24px;line-height:1.75">15 Tabellen, 40'000 Zeilen<br>Altsystem-Namen: <span class="mono" style="font-size:20px">T_VERTRAG, STAT_CD, JPRAEMIE</span><br>59 Fragen auf Deutsch, Französisch, Italienisch<br>6 Fragen kann die Datenbank nicht beantworten</div>`,{padding:'24px 28px'});
+  const hit=at(root,'',80,500,640,null,'<div class="lbl">Trefferquote des Modells hier</div><div class="big" style="font-size:72px;color:#f2b01e;line-height:1.1">26 %</div><div style="font-size:21px;color:#a3b3c2">auf Spider: 57 %</div>');
+  const vT=at(root,'lbl',800,170,720,null,'Mehrheitsentscheid: 9 Antworten, gruppiert nach Resultat');
+  const dots=svgAt(root,800,210,720,140);
+  const grp=['a','a','b','a','a','c','a','a','a'];const col={a:'#4a90e8',b:'#ec835a',c:'#9b7be8'};
+  const ds=grp.map((k,i)=>S(dots,'circle',{cx:40+i*76,cy:60,r:26,fill:col[k]}));
+  const dl=S(dots,'text',T(40,130,'',{'font-size':20,fill:'#e8eef4'}),'7 von 9 liefern dasselbe Resultat');
+  const rule=at(root,'panel',800,390,720,null,'<div class="lbl" style="margin-bottom:10px">Regel, von Hand festgelegt</div><div style="font-size:27px;line-height:1.35">mindestens <b>7 von 9</b> gleich → antworten<br>sonst → an einen Menschen abgeben</div>',{padding:'22px 26px',borderColor:'#4a90e8'});
+  const okc=at(root,'chip',800,560,null,null,'<span style="color:#2fbf55">✓</span> Fallstudie: 6 Antworten, alle 6 richtig',{fontSize:'22px'});
+  const qn=at(root,'',80,700,1440,null,'<div class="big" style="font-size:38px">Immer 9 Modellaufrufe. Und warum gerade 7?</div><div class="big" style="font-size:38px;color:#7fb4f2;margin-top:6px">Diese Entscheidung soll ein Agent selbst lernen.</div>');
+  return t=>{show(h,P(t,0),16);show(L,P(t,.8),14);show(hit,P(t,3.2),12);show(vT,P(t,6),8);
+    ds.forEach((d,i)=>{d.style.opacity=P(t,6.4+i*.2,.3);const p=P(t,9.2,1);d.setAttribute('cx',lerp(40+i*76,grp[i]=='a'?40+[0,1,3,4,6,7,8].indexOf(i)*76:grp[i]=='b'?40+7*76+30:40+8*76+40,p));});
+    dl.style.opacity=P(t,10);show(rule,P(t,11),12);show(okc,P(t,13.2),8);
+    show(qn.children[0],P(t,16),14);show(qn.children[1],P(t,18),14);};
+}});
+
+CH.push({name:'MDP',dur:28,make(root){
+  const h=hl(root,'Teil 3 · Die Entscheidung wird ein <span class="acc">MDP</span>');
+  const ag=at(root,'',120,250,250,250,'<div class="big" style="font-size:36px">Agent</div><div style="font-size:19px;color:#a3b3c2">lernt eine Policy</div>',{borderRadius:'50%',border:'3px solid #4a90e8',background:'#16273a',display:'grid',placeContent:'center',textAlign:'center'});
+  const env=at(root,'panel',860,180,660,390,`<div class="lbl" style="margin-bottom:12px">Umgebung</div><div class="big" style="font-size:30px;margin-bottom:16px">Sprachmodell + Datenbank</div>
+    <div class="lbl" style="margin-bottom:8px;color:#7fb4f2">Zustand</div><div style="font-size:22px;line-height:1.6">Antworten bisher · grösste Gruppe gleicher Resultate<br>Fehler und leere Resultate · Profil geladen</div><div class="lbl" style="margin:18px 0 8px;color:#7fb4f2">Reward</div><div style="font-size:22px;line-height:1.5">erst am Ende: richtig +1 · falsch −2 · abgegeben −0,3<br>dazu kleine Kosten pro Schritt</div>`,{padding:'24px 28px'});
+  const ar=svgAt(root,0,0,1600,900);
+  const a1=S(ar,'path',{d:'M375 320 C 560 240 700 240 855 300',stroke:'#4a90e8','stroke-width':4,fill:'none'});S(ar,'path',{d:'M840 288 L858 301 L838 310',stroke:'#4a90e8','stroke-width':4,fill:'none'});
+  const a2=S(ar,'path',{d:'M855 470 C 700 540 560 540 375 440',stroke:'#a3b3c2','stroke-width':4,fill:'none'});const ah2=S(ar,'path',{d:'M396 437 L374 439 L386 457',stroke:'#a3b3c2','stroke-width':4,fill:'none'});
+  const l1=at(root,'mono',520,212,null,null,'Aktion',{fontSize:'20px',color:'#7fb4f2'});const l2=at(root,'mono',470,530,null,null,'Zustand + Reward',{fontSize:'20px',color:'#a3b3c2'});
+  const acts=[['fragen','eine weitere SQL-Antwort holen','−0,02'],['profil','Beispielzeilen und Codes in den Prompt','−0,03'],['antworten','grösste Gruppe ausgeben','+1 / −2'],['abgeben','an einen Menschen übergeben','−0,3']];
+  const ac=acts.map((a,i)=>at(root,'panel',80+i*365,610,345,null,`<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="big" style="font-size:27px;color:${ACT[a[0]][0]}">${ACT[a[0]][1]}</span><span class="mono" style="font-size:22px">${a[2]}</span></div><div style="font-size:18px;color:#a3b3c2;margin-top:6px">${a[1]}</div>`,{padding:'16px 20px',borderColor:ACT[a[0]][0]+'88'}));
+  const n1=at(root,'chip',80,760,null,null,'Episode = eine Frage · mehrere Entscheidungen · Reward erst am Ende',{fontSize:'21px'});
+  const n2=at(root,'chip',80,820,null,null,"Simulation: 823 Fragen × 18 Antworten einmal auf dem Mac erzeugt (3,5 h), danach 60'000 Episoden in Sekunden",{fontSize:'21px'});
+  return t=>{show(h,P(t,0),16);show(ag,P(t,.8),14);show(env,P(t,1.6),14);
+    a1.style.opacity=P(t,3);drawLen(a1,P(t,3,.8));show(l1,P(t,3.4),6);a2.style.opacity=ah2.style.opacity=P(t,4.4);drawLen(a2,P(t,4.4,.8));show(l2,P(t,4.8),6);
+    ac.forEach((c,i)=>show(c,P(t,7+i*1.6),16));show(n1,P(t,15.5),10);show(n2,P(t,18.5),10);};
+}});
+
+CH.push({name:'Demo',dur:2+EPIS.reduce((s,e)=>s+e.dur,0),make(root){
+  const h=hl(root,'Demo · Der Agent entscheidet, <span class="acc">Schritt für Schritt</span>');
+  const sub=at(root,'lbl',80,140,1000,null,'');
+  const qc=at(root,'',80,172,940,null,'',{fontSize:'31px',lineHeight:'1.25',fontWeight:500});
+  const prof=at(root,'chip',80,250,null,null,'<span style="color:#9b7be8">●</span> Datenprofil geladen: Beispielzeilen, Codes, Datenkatalog',{fontSize:'18px'});
+  const rows=[0,1,2,3,4].map(i=>at(root,'panel',80,310+i*86,940,74,'',{padding:'10px 16px',display:'grid',gridTemplateColumns:'34px 1fr 230px',alignItems:'center',gap:'14px',borderRadius:'12px'}));
+  const pan=at(root,'panel',1060,172,460,520,'',{padding:'20px 24px'});
+  pan.innerHTML=`<div class="lbl" style="margin-bottom:10px">Zustand, den der Agent sieht</div><div class="stt" style="font-size:21px;line-height:1.6"></div>
+    <div class="grp" style="display:flex;gap:6px;align-items:flex-end;height:70px;margin:10px 0 18px"></div>
+    <div class="lbl" style="margin-bottom:8px">Aktionen</div><div class="log mono" style="font-size:18px;line-height:1.75"></div>`;
+  const ban=at(root,'',80,760,1440,90,'',{display:'flex',alignItems:'center',gap:'22px'});
+  const GC={a:'#4a90e8',b:'#ec835a',c:'#3fb8af'};
+  let t0=2;const starts=EPIS.map(e=>{const s=t0;t0+=e.dur;return s;});
+  const ST=1.25;
+  return t=>{show(h,P(t,0),16);
+    let k=EPIS.length-1;for(let i=0;i<EPIS.length;i++)if(t<starts[i]+EPIS[i].dur){k=i;break;}
+    const e=EPIS[k],lt=t-starts[k];const fadeIn=k==0?P(t,1.4):P(lt,0,.4),fadeOut=k<EPIS.length-1?1-P(lt,e.dur-.5,.45):1;const vis=Math.min(fadeIn,fadeOut);
+    sub.textContent=`Episode ${k+1} von ${EPIS.length} · Fallstudie Versicherung`;show(sub,vis,0);qc.textContent=e.q;show(qc,vis,0);
+    const nDone=Math.floor(clamp((lt-.9)/ST+1,0,e.steps.length));
+    let drawn=[],rich=false,log=[],sum=0;
+    e.steps.slice(0,nDone).forEach(s=>{if(s[0]=='profil')rich=true;if(s[0]=='fragen')drawn.push(s);
+      let r=COST[s[0]];if(s[0]=='antworten')r=e.end=='ok'?1:-2;sum+=r;log.push(`<div style="display:flex;justify-content:space-between"><span style="color:${ACT[s[0]][0]}">${ACT[s[0]][1]}</span><span>${sg(r,2)}</span></div>`);});
+    show(prof,rich?vis:0,6);
+    rows.forEach((row,i)=>{const d=drawn[i];if(!d){row.style.opacity=0;row.style.visibility='hidden';return;}
+      const html=`<span class="mono" style="color:#71849a;font-size:16px">${i+1}</span><span class="mono" style="font-size:15px;line-height:1.35;overflow:hidden;max-height:42px">${sqlHL(d[1])}</span><span class="mono" style="font-size:${d[3]?20:15}px;text-align:right;color:${d[3]?GC[d[3]]:C.crit}">${d[3]?'<span style="font-size:15px">●</span> ':''}${d[2]}</span>`;
+      if(row._h!==html){row._h=html;row.innerHTML=html;}row.style.borderColor=d[3]?GC[d[3]]+'aa':'#7a3434';show(row,vis,0);});
+    const cnt={};drawn.forEach(d=>{if(d[3])cnt[d[3]]=(cnt[d[3]]||0)+1;});const gs=Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
+    pan.querySelector('.stt').innerHTML=`Profil: <b>${rich?'ja':'nein'}</b> · Antworten: <b>${drawn.length}</b><br>grösste Gruppe: <b>${gs.length?gs[0][1]:0}</b> · Fehler: <b>${drawn.filter(d=>!d[3]).length}</b>`;
+    pan.querySelector('.grp').innerHTML=gs.map(([g,c])=>`<div style="width:44px;height:${c*30}px;background:${GC[g]};border-radius:5px 5px 0 0"></div>`).join('')||'<span style="color:#71849a;font-size:18px;align-self:center">noch keine Gruppe</span>';
+    pan.querySelector('.log').innerHTML=log.join('')+(nDone?`<div style="border-top:1px solid #2a3d52;margin-top:6px;padding-top:6px;display:flex;justify-content:space-between"><span>Summe</span><b>${sg(sum,2)}</b></div>`:'');
+    show(pan,k==0?P(t,1.4):1,0);pan.style.opacity=vis;
+    const fin=nDone==e.steps.length;const pb=fin?P(lt,.9+(e.steps.length-1)*ST+.2,.5):0;
+    const lab=e.end=='ok'?['#2fbf55','✓ richtig beantwortet']:e.end=='bad'?['#e5534b','✕ falsch beantwortet']:['#f2b01e','→ an einen Menschen abgegeben'];
+    const bh=`<span class="big" style="font-size:34px;color:${lab[0]}">${lab[1]}</span><span style="font-size:23px;color:#a3b3c2">${e.note}</span>`;if(ban._h!==bh){ban._h=bh;ban.innerHTML=bh;}
+    show(ban,Math.min(pb,fadeOut),10);};
+}});
+
+CH.push({name:'Training',dur:28,make(root){
+  const h=hl(root,"Training · 60'000 Episoden, Verfahren aus dem Kurs");
+  const cS=svgAt(root,80,180,820,520);const X0=70,X1=780,Y0=440,Y1=20,ymin=-0.42,ymax=0.2;
+  const X=i=>X0+i/30*(X1-X0),Y=v=>Y0-(v-ymin)/(ymax-ymin)*(Y0-Y1);
+  [-0.4,-0.2,0,0.2].forEach(v=>{S(cS,'line',{x1:X0,x2:X1,y1:Y(v),y2:Y(v),stroke:C.grid});S(cS,'text',T(X0-12,Y(v)+6,'',{'text-anchor':'end','font-size':16}),sg(v,1));});
+  [0,10,20,30].forEach(i=>S(cS,'text',T(X(i),Y0+28,'',{'text-anchor':'middle','font-size':16}),['0',"20'000","40'000","60'000"][i/10]));
+  S(cS,'text',T(X1,Y0+56,'',{'text-anchor':'end','font-size':16}),'Trainingsepisoden');
+  S(cS,'text',T(X0,-4,'',{'font-size':16}),'Reward pro Frage, ohne Exploration');
+  const base=[['Regel 7 von 9',-0.028],['immer abgeben',-0.30]].map(([n,v])=>{const l=S(cS,'line',{x1:X0,x2:X1,y1:Y(v),y2:Y(v),stroke:'#8a8a85','stroke-dasharray':'6 6','stroke-width':2});const tx=S(cS,'text',T(X1+8,Y(v)+5,'',{'font-size':16,fill:'#a3b3c2'}),n);return [l,tx];});
+  const lines=Object.entries(CURVES).map(([n,[c,v]],k)=>{const s=smooth(v);const p=S(cS,'path',{d:s.map((y,i)=>(i?'L':'M')+X(i)+','+Y(y)).join(' '),fill:'none',stroke:c,'stroke-width':4,'stroke-linejoin':'round'});
+    const tx=S(cS,'text',T(X0+20+k*170,Y0-14,'',{'font-size':17,fill:c,'font-weight':600}),'— '+n);return [p,tx];});
+  // policy map of Q-learning (mit Profil), from results/agent_policy.png
+  const pm=at(root,'',980,170,560,null,'<div class="big" style="font-size:28px;line-height:1.2;margin-bottom:6px">Q-Learning findet die Regel aus Teil 2 selbst</div><div style="font-size:19px;color:#a3b3c2">gelernte Policy in den Zuständen, die der Agent erreicht</div>');
+  const gS=svgAt(root,1040,280,480,420);const cw=52,ch=34,gx=50,gy=10;const cols=['0','1','2','3-4','5-6','7-8','9'];
+  const cell=(n,top)=>{if(n==6)return top==0?null:top>=7?'antworten':'abgeben';if(n==2&&top==0)return 'abgeben';if(top>[0,1,2,4,6,8][n])return null;if(n>=3&&top==0)return null;return 'fragen';};
+  const cells=[];for(let n=0;n<7;n++)for(let top=0;top<10;top++){const a=cell(n,top);if(!a)continue;
+    const r=S(gS,'rect',{x:gx+n*cw+2,y:gy+(9-top)*ch+2,width:cw-4,height:ch-4,rx:4,fill:ACT[a][0]});cells.push([r,n,top,a]);}
+  cols.forEach((c,i)=>S(gS,'text',T(gx+i*cw+cw/2,gy+10*ch+22,'',{'text-anchor':'middle','font-size':15}),c));
+  for(let top=0;top<10;top++)S(gS,'text',T(gx-10,gy+(9-top)*ch+ch/2+5,'',{'text-anchor':'end','font-size':15}),top);
+  S(gS,'text',T(gx+3.5*cw,gy+10*ch+46,'',{'text-anchor':'middle','font-size':16}),'Antworten bisher');
+  S(gS,'text',T(-6,gy+5*ch,'',{'text-anchor':'middle','font-size':16,transform:`rotate(-90 -6 ${gy+5*ch})`}),'grösste Gruppe');
+  const ring=S(gS,'rect',{x:gx+6*cw-3,y:gy-3,width:cw+6,height:3*ch+6,rx:6,fill:'none',stroke:'#fff','stroke-width':3});
+  const rt=at(root,'',1095,292,290,null,'ab 7 von 9 gleich: antworten →',{fontSize:'19px',fontWeight:600,textAlign:'right'});
+  const leg=at(root,'',1040,742,500,null,['fragen','antworten','abgeben'].map(a=>`<span style="display:inline-flex;align-items:center;gap:8px;margin-right:18px;font-size:18px"><i style="width:16px;height:16px;border-radius:3px;background:${ACT[a][0]};display:inline-block"></i>${a}</span>`).join(''));
+  const mb=at(root,'chip',80,790,null,null,'Maximization Bias: Q-Learning überschätzt «nochmals fragen» (5,7 Aufrufe). Double Q-Learning: 3,3 Aufrufe, höherer Reward.',{fontSize:'21px'});
+  return t=>{show(h,P(t,0),16);show(cS,P(t,.6),0);
+    base.forEach(([l,tx],i)=>{l.style.opacity=tx.style.opacity=P(t,1+i*.3);});
+    lines.forEach(([p,tx],i)=>{p.style.opacity=P(t,1.6);drawLen(p,P(t,1.6+i*.4,5));tx.style.opacity=P(t,6.8+i*.3);});
+    show(pm,P(t,10),10);cells.forEach(([r,n,top,a])=>{r.style.opacity=P(t,10.6+n*.35,.4);});
+    ring.style.opacity=P(t,14.4);show(rt,P(t,14.6),6);show(leg,P(t,11),6);show(mb,P(t,19),10);};
+}});
+
+CH.push({name:'Ergebnis',dur:22,make(root){
+  const h=hl(root,'Ergebnis · 271 Fragen, <span class="acc">10 unbekannte</span> Datenbanken');
+  const bS=svgAt(root,80,180,1440,500);const LX=330,sc=2900,rh=62;
+  S(bS,'text',T(LX,-6,'',{'font-size':16}),'Reward pro Frage, Mittel über 3 Seeds');S(bS,'text',T(1350,-6,'',{'font-size':16,'text-anchor':'end'}),'Modellaufrufe');
+  S(bS,'line',{x1:LX,x2:LX,y1:4,y2:RES.length*rh,stroke:'#71849a','stroke-width':2});
+  const bars=RES.map((r,i)=>{const y=10+i*rh;const base=r[3]=='base';
+    S(bS,'text',T(LX-16,y+30,'',{'text-anchor':'end','font-size':21,fill:base?'#a3b3c2':'#e8eef4'}),r[0]);
+    const b=S(bS,'rect',{x:LX,y,height:42,rx:5,fill:base?'#4b5d70':i==6||i==5?'#4a90e8':'#2a78d6'});
+    const v=S(bS,'text',T(0,y+30,'',{'font-size':21,'font-family':'JetBrains Mono',fill:'#e8eef4'}));
+    const c=S(bS,'text',T(1350,y+30,'',{'text-anchor':'end','font-size':24,'font-family':'Space Grotesk','font-weight':600,fill:r[2]>=9?'#ec835a':'#e8eef4'}),de(r[2],1));
+    return {b,v,c,r};});
+  const k=[['Alle gelernten Agenten schlagen die feste Regel','#2fbf55'],['mit 1 bis 6 statt 9 Modellaufrufen','#2fbf55'],['gesichert für Monte-Carlo, Double DQN, Double Q (Bootstrap, 95 %)','#a3b3c2']]
+    .map((x,i)=>at(root,'chip',80+[0,640,0][i],[720,720,785][i],null,null,`<span style="color:${x[1]}">✓</span> ${x[0]}`,{fontSize:'21px'}));
+  return t=>{show(h,P(t,0),16);show(bS,P(t,.5),0);
+    bars.forEach((o,i)=>{const p=P(t,1+i*.45,1);const w=Math.max(2,o.r[1]*sc*p);o.b.setAttribute('width',w);o.v.setAttribute('x',LX+w+12);o.v.textContent=sg(o.r[1]*p,3);o.v.style.opacity=p;o.c.style.opacity=P(t,5.4+i*.15);});
+    k.forEach((c,i)=>show(c,P(t,9+i*2),10));};
+}});
+
+CH.push({name:'Risikoappetit',dur:16,make(root){
+  const h=hl(root,'Risikoappetit · Das <span class="acc">Geschäft</span> setzt die Preise');
+  const cS=svgAt(root,80,190,900,520);const X0=80,X1=860,Y0=440,Y1=20;const X=v=>X0+v/100*(X1-X0),Y=v=>Y0-v/30*(Y0-Y1);
+  [0,10,20,30].forEach(v=>{S(cS,'line',{x1:X0,x2:X1,y1:Y(v),y2:Y(v),stroke:C.grid});S(cS,'text',T(X0-12,Y(v)+6,'',{'text-anchor':'end','font-size':16}),v+' %');});
+  [0,25,50,75,100].forEach(v=>S(cS,'text',T(X(v),Y0+28,'',{'text-anchor':'middle','font-size':16}),v+' %'));
+  S(cS,'text',T(X1,Y0+56,'',{'text-anchor':'end','font-size':17}),'an Menschen abgegeben');S(cS,'text',T(X0,-6,'',{'font-size':17}),'falsche Antworten');
+  const path=S(cS,'path',{d:SWEEP.map((p,i)=>(i?'L':'M')+X(p[1])+','+Y(p[2])).join(' '),fill:'none',stroke:'#4a90e8','stroke-width':3});
+  const pts=SWEEP.map(p=>[S(cS,'circle',{cx:X(p[1]),cy:Y(p[2]),r:9,fill:'#4a90e8',stroke:'#0c141c','stroke-width':3}),S(cS,'text',T(X(p[1])+14,Y(p[2])-12,'',{'font-size':18,fill:'#e8eef4'}),'Fehler kostet '+de(p[0],p[0]%1?1:0))]);
+  const side=at(root,'',1040,230,480,null,`<div style="font-size:25px;line-height:1.45">Je teurer ein Fehler, desto mehr gibt der Agent ab. Abgabe kostet hier jeweils 0,3.</div>
+    <div class="panel" style="margin-top:28px;padding:20px 24px"><div class="big" style="font-size:44px;color:#2fbf55">14 von 15</div><div style="font-size:21px;color:#a3b3c2">Kostenmodellen besser als die feste Regel</div></div>
+    <div style="font-size:21px;color:#a3b3c2;margin-top:24px;line-height:1.4">Die Schwelle ist keine technische Einstellung mehr, sondern eine Geschäftsentscheidung.</div>`);
+  return t=>{show(h,P(t,0),16);show(cS,P(t,.5),0);drawLen(path,P(t,1.2,6));pts.forEach(([c,l],i)=>{c.style.opacity=P(t,1.2+i*1.4,.4);l.style.opacity=P(t,1.4+i*1.4,.4);});
+    show(side.children[0],P(t,2),8);show(side.children[1],P(t,8.5),10);show(side.children[2],P(t,11),8);};
+}});
+
+CH.push({name:'Grenze',dur:16,make(root){
+  const h=hl(root,'Grenze · Auf der Versicherung ist das <span class="acc">Modell</span> der Engpass');
+  const s1=at(root,'panel',80,190,420,null,'<div class="lbl">Modell trifft auf Spider</div><div class="big" style="font-size:64px">68 %</div>',{padding:'20px 26px'});
+  const s2=at(root,'panel',80,370,420,null,'<div class="lbl">auf der Versicherung</div><div class="big" style="font-size:64px;color:#e5534b">5 %</div><div style="font-size:20px;color:#a3b3c2">mit Datenprofil 19 %</div>',{padding:'20px 26px'});
+  const bS=svgAt(root,600,200,920,420);const ZX=640,sc=300;
+  S(bS,'text',T(ZX,-6,'',{'font-size':16,'text-anchor':'end'}),'Reward pro Frage, 59 Fragen');
+  S(bS,'line',{x1:ZX,x2:ZX,y1:4,y2:VERS.length*68,stroke:'#71849a','stroke-width':2});
+  const bars=VERS.map((r,i)=>{const y=10+i*68;S(bS,'text',T(ZX+16,y+30,'',{'font-size':21,fill:'#e8eef4'}),r[0]);
+    const b=S(bS,'rect',{y,height:44,rx:5,fill:r[0]=='immer abgeben'?'#eda100':r[0]=='Q-Learning'?'#4a90e8':'#4b5d70'});
+    const v=S(bS,'text',T(0,y+30,'',{'font-size':20,'font-family':'JetBrains Mono',fill:'#e8eef4','text-anchor':'end'}));return {b,v,r};});
+  const q=at(root,'',80,700,1440,null,'<div class="big" style="font-size:34px;line-height:1.3">Ein Agent kann nur so gut entscheiden wie die Antworten, zwischen denen er wählt.</div><div style="font-size:22px;color:#a3b3c2;margin-top:10px">Nächster Schritt: das Modell mit Feedback aus der eigenen Firmendatenbank nachtrainieren.</div>');
+  return t=>{show(h,P(t,0),16);show(s1,P(t,.8),12);show(s2,P(t,1.8),12);show(bS,P(t,3.4),0);
+    bars.forEach((o,i)=>{const p=P(t,3.8+i*.4,1);const w=Math.max(2,-o.r[1]*sc*p);o.b.setAttribute('x',ZX-w);o.b.setAttribute('width',w);o.v.setAttribute('x',ZX-w-10);o.v.textContent=sg(o.r[1]*p,2);o.v.style.opacity=p;});
+    show(q.children[0],P(t,9),12);show(q.children[1],P(t,11.5),8);};
+}});
+
+CH.push({name:'Fazit',dur:13,make(root){
+  const h=hl(root,'Fazit');
+  const L=[['1','RL auf dem Modell','Trefferquote 45 → 57 % auf unbekannten Datenbanken'],['2','RL auf der Entscheidung','besser als die feste Regel, mit einem Bruchteil der Modellaufrufe'],['3','Kostenmodell statt Schwelle','das Geschäft sagt, was ein Fehler kostet, der Agent lernt das Verhalten']]
+    .map((x,i)=>at(root,'',80,200+i*140,1440,null,`<div style="display:flex;gap:28px;align-items:baseline"><span class="big" style="font-size:54px;color:#4a90e8;width:40px">${x[0]}</span><div><div class="big" style="font-size:38px">${x[1]}</div><div style="font-size:24px;color:#a3b3c2;margin-top:4px">${x[2]}</div></div></div>`));
+  const th=at(root,'',80,700,1440,null,'<span class="big" style="font-size:44px">Danke.</span><span class="mono" style="font-size:20px;color:#71849a;margin-left:28px">github.com/clavinci94/rl-text2sql</span>');
+  return t=>{show(h,P(t,0),16);L.forEach((l,i)=>show(l,P(t,.8+i*1.6),16));show(th,P(t,6.5),10);};
+}});
+
+/* ---------------- chrome + player ---------------- */
+const OFF=[];let acc=0;CH.forEach(c=>{OFF.push(acc);acc+=c.dur;});const TOTAL=acc;
+const mm=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+const box=document.getElementById('box');
+let stage=null,cur=-1,render=null,prog=null,fx=null;
+function mount(i){box.innerHTML='';stage=document.createElement('div');stage.className='stage';box.appendChild(stage);
+  fx=E(stage,'a','',{inset:0});const root=E(fx,'a','',{inset:0});const r0=CH[i].make(root);const D=CH[i].dur;
+  render=t=>{r0(t);fx.style.opacity=i==0?1:Math.min(P(t,0,.35),1-P(t,D-.4,.4));};cur=i;
+  const tag=at(stage,'lbl',80,26,null,null,CH[i].name=='Titel'?'':`${i}/${CH.length-1} · ${CH[i].name}`,{fontSize:'14px'});
+  prog=svgAt(stage,0,894,1600,6);CH.forEach((c,k)=>S(prog,'rect',{x:OFF[k]/TOTAL*1600+1,y:0,width:c.dur/TOTAL*1600-2,height:6,fill:'#22344a'}));
+  prog._f=S(prog,'rect',{x:0,y:0,width:0,height:6,fill:'#4a90e8'});fit();}
+function renderAt(Tg){let i=CH.length-1;for(let k=0;k<CH.length;k++)if(Tg<OFF[k]+CH[k].dur){i=k;break;}
+  if(i!==cur)mount(i);render(clamp(Tg-OFF[i],0,CH[i].dur));prog._f.setAttribute('width',Tg/TOTAL*1600);}
+function fit(){if(!stage)return;const W=innerWidth,H=innerHeight;let w=W,h=w*9/16;if(h>H){h=H;w=h*16/9;}
+  Object.assign(box.style,{left:px((W-w)/2),top:px((H-h)/2),width:px(w),height:px(h)});stage.style.transform=`scale(${w/1600})`;}
+addEventListener('resize',fit);
+window.__film={CH,OFF,TOTAL,renderAt,mount:i=>mount(i),renderLocal:(i,t)=>{if(cur!==i)mount(i);render(t);prog._f.setAttribute('width',(OFF[i]+t)/TOTAL*1600);}};
+// live player
+let Tg=0,playing=false,last=0;const pp=document.getElementById('pp'),fill=document.getElementById('fill'),tm=document.getElementById('tm'),chn=document.getElementById('chn');
+function ui(){pp.textContent=playing?'❚❚':'▶';fill.style.width=(Tg/TOTAL*100)+'%';tm.textContent=mm(Tg)+' / '+mm(TOTAL);chn.textContent=CH[cur]?CH[cur].name:'';}
+function loop(now){if(!playing)return;Tg=Math.min(TOTAL,Tg+Math.min(.1,(now-last)/1000));last=now;renderAt(Tg);ui();if(Tg>=TOTAL){playing=false;ui();return;}requestAnimationFrame(loop);}
+function toggle(){if(Tg>=TOTAL)Tg=0;playing=!playing;last=performance.now();ui();if(playing)requestAnimationFrame(loop);}
+function jump(d){const i=clamp(cur+d,0,CH.length-1);Tg=OFF[i]+.01;renderAt(Tg);ui();}
+pp.onclick=toggle;
+addEventListener('keydown',e=>{if(e.key==' '){e.preventDefault();toggle();}else if(e.key=='ArrowRight')jump(1);else if(e.key=='ArrowLeft')jump(cur>0&&Tg-OFF[cur]<1.5?-1:0);else if(e.key=='f')document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();});
+document.getElementById('bar').onclick=e=>{const r=e.currentTarget.getBoundingClientRect();Tg=clamp((e.clientX-r.left)/r.width)*TOTAL;renderAt(Tg);ui();};
+if(location.hash=='#rec')document.body.classList.add('rec');
+renderAt(0);ui();
+})();
+</script>
+</body>
+</html>
