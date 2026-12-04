@@ -13,6 +13,7 @@ checkpoints/
 
 # Results can be large (plots ok, raw per-example logs maybe not) - keep dir but ignore big artifacts
 results/*.jsonl
+!results/agent_cache_*.jsonl   # model answers for the RL agent (rl_agent.py), a few MB
 
 # Course material (large, copyrighted; GitHub rejects files > 100 MB)
 *.pdf
