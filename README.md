@@ -177,7 +177,9 @@ Known issues in mlx-lm-lora 3.1.3 and how `train_local.py` handles them:
 project in one film: problem, Part 1 (GRPO), reward hacking, Part 2 (case study, 7-of-9 rule),
 Part 3 (the MDP, a step-by-step demo of the agent, learning curves, results, risk appetite, the
 limit on the case study). `film.html` is the same film rendered live in the browser: space pauses,
-arrow keys jump between chapters, F for full screen.
+arrow keys jump between chapters, F for full screen, P opens a speaker view in a second window
+(the script for the current moment, seconds left for it, what comes next; it can also pause and
+jump the film).
 
 Earlier version of the talk:
 `vortrag.html` is the 5-minute talk: five video tiles (why it matters, how GRPO learns, the

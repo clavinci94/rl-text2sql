@@ -380,17 +380,86 @@ function fit(){if(!stage)return;const W=innerWidth,H=innerHeight;let w=W,h=w*9/1
   Object.assign(box.style,{left:px((W-w)/2),top:px((H-h)/2),width:px(w),height:px(h)});stage.style.transform=`scale(${w/1600})`;}
 addEventListener('resize',fit);
 window.__film={CH,OFF,TOTAL,renderAt,mount:i=>mount(i),renderLocal:(i,t)=>{if(cur!==i)mount(i);render(t);prog._f.setAttribute('width',(OFF[i]+t)/TOTAL*1600);}};
+/* ---------------- speaker notes: [start in s, chapter, on screen, text] ---------------- */
+const CUES=[
+ [0,'Titel','Titel','Wann darf man einem Sprachmodell trauen? Darum geht es in meinem Projekt. Und am Ende lernt das ein Agent selbst.'],
+ [7,'Problem','Sachbearbeiterin, SQL, die drei Teile','Eine Sachbearbeiterin will wissen: Wie viele aktive Verträge gibt es? Die Antwort steht in der Datenbank, aber dafür braucht es SQL. Heute landet so eine Frage beim BI-Team in der Warteschlange. Ich bin das in drei Teilen angegangen, <b>alles lokal auf meinem MacBook</b>, damit keine Firmendaten das Haus verlassen.'],
+ [23,'Teil 1','8 Antworten, Reward, GRPO','Im ersten Teil lernt ein kleines Sprachmodell SQL durch Ausprobieren. Es bekommt eine Frage und schreibt acht Antworten. Die Datenbank führt jede aus: Stimmt das Resultat, gibt es <b>Reward 1</b>, sonst 0. Kein Mensch muss etwas bewerten. <b>GRPO</b> vergleicht dann jede Antwort mit dem Gruppenmittel: Was besser war als der Schnitt, wird wahrscheinlicher.'],
+ [38.5,'Teil 1','Balken 45,3 → 52,5 → 57,4 %','Auf <b>1\'034 Testfragen</b> aus Datenbanken, die das Modell nie gesehen hat, steigt die Trefferquote von <b>45 auf 57 Prozent</b>, statistisch gesichert. Im Sinne des Kurses ist das aber erst ein <b>Contextual Bandit</b>: eine Frage, eine Antwort, sofort ein Reward.'],
+ [55,'Reward Hacking','Balken, Absturz auf 0 %','Unterwegs bin ich in eine klassische Falle getappt. Ich wollte kürzere Antworten und habe jedes Zeichen leicht bestraft. Sind alle Antworten falsch, gewinnt dann die leere Antwort, und GRPO macht daraus ein starkes Signal. Ab Schritt 130 hat das Modell nur noch geschwiegen, auf der Validierung <b>null Prozent</b>. Seither gilt: Nur ein korrektes Resultat zählt.'],
+ [71,'Teil 2','Versicherung, 9 Punkte, Regel 7 von 9','Im zweiten Teil wollte ich wissen, ob das in einer Firma taugt. Dafür habe ich eine synthetische Versicherungsdatenbank gebaut, mit kryptischen Spaltennamen wie in einem Altsystem und <b>59 Fragen</b> auf Deutsch, Französisch und Italienisch. Hier trifft das Modell nur noch <b>26 Prozent</b>. Also lasse ich es neunmal antworten und gebe nur dann eine Antwort aus, wenn <b>mindestens 7 von 9</b> dasselbe Resultat liefern. Das hat funktioniert: sechs Antworten, alle richtig. Aber die Regel kostet immer neun Modellaufrufe, und die Sieben habe ich von Hand gewählt.'],
+ [95,'Teil 3 · MDP','Agent, Umgebung, vier Aktionen','Genau diese Entscheidung macht Teil 3 zum eigentlichen RL-Problem. Ein Agent steuert das Sprachmodell <b>Schritt für Schritt</b>. Er kann eine weitere Antwort holen, ein Datenprofil in den Prompt laden, antworten oder an einen Menschen abgeben. Jeder Schritt kostet ein wenig, eine richtige Antwort bringt <b>plus eins</b>, eine falsche <b>minus zwei</b>. Ob sich das Nachfragen gelohnt hat, zeigt sich erst am Ende der Episode. Damit der Agent zehntausende Episoden spielen kann, habe ich die Antworten des Modells einmal vorab erzeugt, dreieinhalb Stunden auf dem Mac.'],
+ [123,'Demo','Episode 1: aktive Verträge','Schauen wir dem Agenten auf der Versicherungsdatenbank zu. Erste Frage: aktive Verträge. Er lädt das Profil und holt zwei Antworten, beide liefern <b>3\'541</b>. Das reicht ihm, er antwortet, und das ist richtig.'],
+ [135.5,'Demo','Episode 2: Tessin, italienisch','Dann eine Frage auf Italienisch. Zwei verschiedene Abfragen, aber dasselbe Resultat. Für den Agenten ist das Einigkeit, er antwortet, wieder richtig.'],
+ [146,'Demo','Episode 3: Betrugsverdacht','Beim Betrugsverdacht widersprechen sich die Antworten. Nach fünf Versuchen gibt es keine Mehrheit, also gibt er an einen Menschen ab.'],
+ [159,'Demo','Episode 4: Gewinn Bern','Den Gewinn der Generalagentur Bern kennt die Datenbank gar nicht. Die Abfrage scheitert, er gibt ab. <b>Genau richtig.</b>'],
+ [168,'Demo','Episode 5: Unternehmen','Und ehrlich: Auch der Agent irrt. Hier liefern zwei Antworten denselben falschen Wert, weil das Modell Privatpersonen mit Unternehmen verwechselt.'],
+ [179,'Training','Lernkurven','Trainiert habe ich mit den Verfahren aus dem Kurs: Q-Learning, Double Q-Learning, Monte-Carlo, modellbasiert mit Value Iteration und ein DQN. Spätestens nach 40\'000 Episoden liegen alle über der Regel aus Teil 2.'],
+ [189,'Training','Policy-Karte, Maximization Bias','Spannend ist die Policy-Karte rechts: Q-Learning holt bis zu neun Antworten und antwortet ab sieben gleichen. <b>Er hat meine Regel aus Teil 2 selbst gefunden.</b> Er fragt aber zu oft nach, weil er den Wert davon überschätzt. Das ist der <b>Maximization Bias</b>, und Double Q-Learning behebt ihn.'],
+ [207,'Ergebnis','Balken: Reward und Modellaufrufe','Das Ergebnis auf <b>271 Fragen aus zehn Datenbanken, die der Agent nie gesehen hat</b>: Die feste Regel kommt auf plus 0,205 pro Frage und braucht neun Modellaufrufe. Alle gelernten Agenten sind besser, und zwar mit <b>einem bis sechs Aufrufen</b>. Monte-Carlo ist am besten und fragt das Modell nur ein einziges Mal. Für drei Verfahren ist der Vorsprung statistisch gesichert.'],
+ [229,'Risikoappetit','Kurve: Fehler gegen Abgaben','Das Kostenmodell ist dabei eine Geschäftsentscheidung. Wird ein Fehler teurer, gibt der Agent mehr ab und macht weniger Fehler. In <b>14 von 15 Kostenmodellen</b> ist er besser als die feste Regel. Das Geschäft sagt, was ein Fehler kostet, der Agent lernt das passende Verhalten.'],
+ [245,'Grenze','68 % gegen 5 %','Es gibt eine klare Grenze. Auf der Versicherung trifft das Modell ohne Profil nur <b>fünf Prozent</b>. Dort ist kein Agent wirklich besser, als einfach alles abzugeben. Ein Agent kann nur so gut entscheiden wie die Antworten, zwischen denen er wählt. Der nächste Schritt wäre, das Modell mit Feedback aus der eigenen Firmendatenbank nachzutrainieren.'],
+ [261,'Fazit','Drei Punkte, Danke','Zusammengefasst: RL hat das Modell besser gemacht, RL hat die Entscheidung besser gemacht, und das Kostenmodell macht aus einer technischen Schwelle eine Geschäftsentscheidung. Vielen Dank.']];
+const cueAt=t=>{let i=0;for(let k=0;k<CUES.length;k++)if(t>=CUES[k][0])i=k;return i;};
+const cueEnd=i=>i+1<CUES.length?CUES[i+1][0]:TOTAL;
+
+if(location.hash=='#presenter'){
+  /* ---------------- speaker view: a second window on the laptop, follows the film ---------------- */
+  document.getElementById('box').remove();document.getElementById('ui').remove();
+  const st=document.createElement('style');st.textContent=`body{overflow:auto;background:#0c141c;font-size:18px}
+   .pv{max-width:1100px;margin:0 auto;padding:22px clamp(16px,3vw,40px) 40px;display:grid;gap:18px}
+   .top{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 22px;font-family:var(--font-mono);color:#a3b3c2;font-size:15px}
+   .top .ch{font-family:var(--font-display);font-size:26px;color:#e8eef4;font-weight:600}.top .st{margin-left:auto}
+   .left{display:flex;align-items:center;gap:16px}.left .n{font-family:var(--font-display);font-weight:600;font-size:46px;font-variant-numeric:tabular-nums;min-width:3ch}
+   .bar{flex:1;height:10px;border-radius:5px;background:#22344a;overflow:hidden}.bar i{display:block;height:100%;background:#4a90e8}
+   .scr{font-family:var(--font-mono);font-size:15px;color:#7fb4f2}
+   .now{font-size:clamp(24px,3vw,34px);line-height:1.45;color:#e8eef4}.now b{color:#7fb4f2;font-weight:600}
+   .next{border-top:1px solid #2a3d52;padding-top:14px;color:#71849a;font-size:19px;line-height:1.45}.next b{font-weight:500}
+   .tl{position:relative;height:30px;margin-top:6px;background:linear-gradient(#22344a,#22344a) 0 50%/100% 4px no-repeat}.tl span{position:absolute;top:4px;bottom:4px;width:14px;margin-left:-6px;border-left:3px solid #4b5d70;cursor:pointer}
+   .tl span.on{border-color:#4a90e8}.tl span:hover{border-color:#a3b3c2}.tl em{position:absolute;top:0;bottom:0;width:3px;background:#f2b01e}
+   .keys{font-family:var(--font-mono);font-size:13px;color:#71849a}.wait{color:#f2b01e;font-size:20px}
+   .late .left .n{color:#f2b01e}`;document.head.appendChild(st);
+  const pv=E(document.body,'pv','');
+  pv.innerHTML=`<div class="top"><span class="ch"></span><span class="tm"></span><span class="st"></span></div>
+   <div class="left"><span class="n"></span><div class="bar"><i></i></div><span class="scr" style="white-space:nowrap">Sekunden für diesen Absatz</span></div>
+   <div class="scr sc"></div><div class="now"></div><div class="next"></div><div class="tl"></div>
+   <div class="keys">Leertaste Pause · → nächstes Kapitel · ← zurück · Klick auf die Zeitleiste springt · dieses Fenster auf den Laptop, das Film-Fenster auf den Beamer</div>
+   <div class="wait">Warte auf das Film-Fenster. Öffne film.html und drücke dort P.</div>`;
+  const q=c=>pv.querySelector(c),tl=q('.tl');
+  CUES.forEach((c,i)=>{const sp=document.createElement('span');sp.style.left=(c[0]/TOTAL*100)+'%';tl.appendChild(sp);sp.title=c[1]+': '+c[2];sp.onclick=()=>send({cmd:'seek',t:c[0]+.01});});
+  const mark=E(tl,'','');mark.outerHTML='<em></em>';
+  let shown=-1;const film=window.opener;
+  function send(m){if(film&&!film.closed)film.postMessage(Object.assign({rlfilm:1},m),'*');}
+  addEventListener('keydown',e=>{if(e.key==' '){e.preventDefault();send({cmd:'toggle'});}else if(e.key=='ArrowRight')send({cmd:'jump',d:1});else if(e.key=='ArrowLeft')send({cmd:'jump',d:-1});});
+  addEventListener('message',e=>{const m=e.data;if(!m||!m.rlfilm||m.cmd)return;q('.wait').style.display='none';
+    const i=cueAt(m.t),c=CUES[i],left=Math.max(0,cueEnd(i)-m.t),span=cueEnd(i)-c[0];
+    q('.ch').textContent=c[1];q('.tm').textContent=mm(m.t)+' / '+mm(TOTAL);q('.st').textContent=m.playing?'▶ läuft':'❚❚ pausiert';
+    q('.left .n').textContent=Math.ceil(left);q('.bar i').style.width=((1-left/span)*100)+'%';pv.classList.toggle('late',left<6);
+    pv.querySelector('em').style.left=(m.t/TOTAL*100)+'%';
+    if(i!==shown){shown=i;q('.sc').textContent='Auf dem Bild: '+c[2];q('.now').innerHTML=c[3];
+      const n=CUES[i+1];q('.next').innerHTML=n?`Als Nächstes · <b>${n[1]}</b> (${n[2]}): ${n[3].replace(/<[^>]+>/g,'').split(/(?<=[.:?])\s/)[0]}`:'Ende des Films.';
+      tl.querySelectorAll('span').forEach((s,k)=>s.classList.toggle('on',k==i));}});
+  if(!film)q('.wait').textContent='Dieses Fenster muss aus dem Film geöffnet werden: film.html öffnen und P drücken.';
+  send({cmd:'hello'});
+}else{
 // live player
-let Tg=0,playing=false,last=0;const pp=document.getElementById('pp'),fill=document.getElementById('fill'),tm=document.getElementById('tm'),chn=document.getElementById('chn');
-function ui(){pp.textContent=playing?'❚❚':'▶';fill.style.width=(Tg/TOTAL*100)+'%';tm.textContent=mm(Tg)+' / '+mm(TOTAL);chn.textContent=CH[cur]?CH[cur].name:'';}
+let Tg=0,playing=false,last=0,pres=null;const pp=document.getElementById('pp'),fill=document.getElementById('fill'),tm=document.getElementById('tm'),chn=document.getElementById('chn');
+function tell(){if(pres&&!pres.closed)pres.postMessage({rlfilm:1,t:Tg,playing},'*');}
+function ui(){pp.textContent=playing?'❚❚':'▶';fill.style.width=(Tg/TOTAL*100)+'%';tm.textContent=mm(Tg)+' / '+mm(TOTAL);chn.textContent=CH[cur]?CH[cur].name:'';tell();}
 function loop(now){if(!playing)return;Tg=Math.min(TOTAL,Tg+Math.min(.1,(now-last)/1000));last=now;renderAt(Tg);ui();if(Tg>=TOTAL){playing=false;ui();return;}requestAnimationFrame(loop);}
 function toggle(){if(Tg>=TOTAL)Tg=0;playing=!playing;last=performance.now();ui();if(playing)requestAnimationFrame(loop);}
 function jump(d){const i=clamp(cur+d,0,CH.length-1);Tg=OFF[i]+.01;renderAt(Tg);ui();}
+function seek(t){Tg=clamp(t,0,TOTAL);renderAt(Tg);ui();}
+function openPres(){if(pres&&!pres.closed){pres.focus();return;}pres=window.open(location.href.split('#')[0]+'#presenter','rlfilm_presenter','width=1100,height=760');setTimeout(tell,600);}
 pp.onclick=toggle;
-addEventListener('keydown',e=>{if(e.key==' '){e.preventDefault();toggle();}else if(e.key=='ArrowRight')jump(1);else if(e.key=='ArrowLeft')jump(cur>0&&Tg-OFF[cur]<1.5?-1:0);else if(e.key=='f')document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();});
-document.getElementById('bar').onclick=e=>{const r=e.currentTarget.getBoundingClientRect();Tg=clamp((e.clientX-r.left)/r.width)*TOTAL;renderAt(Tg);ui();};
+const pb=document.createElement('button');pb.textContent='Sprecheransicht (P)';pb.onclick=openPres;document.getElementById('ui').appendChild(pb);
+addEventListener('keydown',e=>{if(e.key==' '){e.preventDefault();toggle();}else if(e.key=='ArrowRight')jump(1);else if(e.key=='ArrowLeft')jump(cur>0&&Tg-OFF[cur]<1.5?-1:0);else if(e.key=='f')document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();else if(e.key=='p'||e.key=='P')openPres();});
+addEventListener('message',e=>{const m=e.data;if(!m||!m.rlfilm||!m.cmd)return;if(e.source&&e.source!==window)pres=e.source;
+  if(m.cmd=='toggle')toggle();else if(m.cmd=='jump')jump(m.d<0?(cur>0&&Tg-OFF[cur]<1.5?-1:0):1);else if(m.cmd=='seek')seek(m.t);else tell();});
+document.getElementById('bar').onclick=e=>{const r=e.currentTarget.getBoundingClientRect();seek(clamp((e.clientX-r.left)/r.width)*TOTAL);};
 if(location.hash=='#rec')document.body.classList.add('rec');
 renderAt(0);ui();
+}
 })();
 </script>
 </body>
